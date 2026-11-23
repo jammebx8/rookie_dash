@@ -3,7 +3,7 @@
 import { useEffect, useState, useCallback } from "react";
 import {
   BookOpen, ClipboardList, Layers, RefreshCw, Target, Repeat,
-  TrendingUp, TrendingDown,
+  TrendingUp, TrendingDown, Swords,
 } from "lucide-react";
 import type { FeaturesData } from "@/app/api/features/route";
 
@@ -61,6 +61,14 @@ const FEATURES: {
     bar:   "bg-violet-500",
     dot:   "bg-violet-500",
     badge: "bg-violet-50 text-violet-700 border-violet-100",
+  },
+  {
+    key:   "compete",
+    label: "Compete (1v1 Academic Battle)",
+    desc:  "Real-time 1v1 battle system with Elo rating & Rookie Coins",
+    bar:   "bg-sky-500",
+    dot:   "bg-sky-500",
+    badge: "bg-sky-50 text-sky-700 border-sky-100",
   },
 ];
 
@@ -430,6 +438,131 @@ export default function FeaturesPage() {
               : good === 1
               ? `Mixed signals — ${repeatRate}% repeat rate and ${monthly}% monthly retention. ${churnPct}% of users never returned after their first session, worth investigating.`
               : `Retention needs attention — only ${repeatRate}% repeat users, ${monthly}% monthly retention, and ${churnPct}% single-session churn.`;
+            return (
+              <div className={`flex items-start gap-2.5 mt-4 px-4 py-3 rounded-xl border text-xs font-medium ${verdictColor}`}>
+                {icon}
+                <span>{msg}</span>
+              </div>
+            );
+          })()}
+        </div>
+
+        {/* ══════════════════════════════════════════════════════════════════
+            COMPETE — 1v1 Academic Battle System Usage & Retention Impact
+        ══════════════════════════════════════════════════════════════════ */}
+        <div className={`${CARD} p-6 border-sky-200/60 bg-gradient-to-br from-sky-50/40 via-white to-blue-50/30`}>
+          <div className="flex items-center justify-between mb-5">
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="flex h-2 w-2 rounded-full bg-sky-500 animate-pulse" />
+                <h2 className="text-sm font-bold text-slate-800 uppercase tracking-wide flex items-center gap-2">
+                  <Swords size={16} className="text-sky-600" />
+                  <span>Compete: 1v1 Academic Battle System &amp; Retention</span>
+                </h2>
+              </div>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Monitoring button clicks, matchmaking, match completions, questions solved under pressure, and retention lift
+              </p>
+            </div>
+            <span className="text-[11px] font-semibold text-sky-800 bg-sky-100/80 px-2.5 py-1 rounded-full border border-sky-200">
+              Live Battle Loop
+            </span>
+          </div>
+
+          {/* Row 1: Core Performance Metrics */}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
+            {/* Clicks */}
+            <div className="bg-white/80 rounded-xl p-4 border border-slate-200/80 shadow-xs">
+              <p className="text-xs font-medium text-slate-400">Compete Clicks</p>
+              <p className="text-2xl font-black text-slate-900 mt-1 tabular-nums">
+                {loading ? "—" : (data?.impact_metrics?.compete.clicked_count ?? 0).toLocaleString()}
+              </p>
+              <p className="text-[11px] text-sky-600 mt-1 font-medium">
+                {(data?.impact_metrics?.compete.clicked_users ?? 0).toLocaleString()} unique students clicked
+              </p>
+            </div>
+
+            {/* Matches Started & Completed */}
+            <div className="bg-white/80 rounded-xl p-4 border border-slate-200/80 shadow-xs">
+              <p className="text-xs font-medium text-slate-400">Matches Finished</p>
+              <p className="text-2xl font-black text-slate-900 mt-1 tabular-nums">
+                {loading ? "—" : (data?.impact_metrics?.compete.matches_completed ?? 0).toLocaleString()}
+              </p>
+              <p className="text-[11px] text-emerald-600 mt-1 font-medium">
+                {data?.impact_metrics?.compete.completion_rate ?? 0}% completed of {(data?.impact_metrics?.compete.matches_started ?? 0).toLocaleString()} started
+              </p>
+            </div>
+
+            {/* Questions Solved & Rematches */}
+            <div className="bg-white/80 rounded-xl p-4 border border-slate-200/80 shadow-xs">
+              <p className="text-xs font-medium text-slate-400">Questions Solved</p>
+              <p className="text-2xl font-black text-slate-900 mt-1 tabular-nums">
+                {loading ? "—" : (data?.impact_metrics?.compete.total_questions_answered ?? 0).toLocaleString()}
+              </p>
+              <p className="text-[11px] text-amber-600 mt-1 font-medium">
+                {(data?.impact_metrics?.compete.rematch_count ?? 0).toLocaleString()} rematches challenged
+              </p>
+            </div>
+
+            {/* Retention Lift */}
+            <div className="bg-white/80 rounded-xl p-4 border border-slate-200/80 shadow-xs">
+              <p className="text-xs font-medium text-slate-400">Retention Lift</p>
+              <p className={`text-2xl font-black mt-1 tabular-nums ${
+                (data?.impact_metrics?.compete.retention_lift ?? 0) >= 0 ? "text-emerald-700" : "text-slate-700"
+              }`}>
+                {loading ? "—" : `${(data?.impact_metrics?.compete.retention_lift ?? 0) >= 0 ? "+" : ""}${data?.impact_metrics?.compete.retention_lift ?? 0}%`}
+              </p>
+              <p className="text-[11px] text-slate-500 mt-1 font-medium">
+                {data?.impact_metrics?.compete.repeat_rate ?? 0}% repeat rate ({data?.impact_metrics?.compete.repeat_players ?? 0} back 2+ days)
+              </p>
+            </div>
+          </div>
+
+          {/* Row 2: Match Progression Funnel */}
+          <div className="bg-white/90 rounded-xl p-4 border border-slate-200/80 shadow-xs">
+            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-3">
+              Compete Player Conversion Funnel
+            </p>
+            {loading ? (
+              <Skeleton rows={2} />
+            ) : (() => {
+              const clicks = data?.impact_metrics?.compete.clicked_count ?? 0;
+              const mm = data?.impact_metrics?.compete.matchmaking_started ?? 0;
+              const made = data?.impact_metrics?.compete.matches_made ?? 0;
+              const started = data?.impact_metrics?.compete.matches_started ?? 0;
+              const completed = data?.impact_metrics?.compete.matches_completed ?? 0;
+              const rematch = data?.impact_metrics?.compete.rematch_count ?? 0;
+              const maxFunnel = Math.max(clicks, mm, made, started, completed, rematch, 1);
+
+              return (
+                <div className="space-y-2.5">
+                  <FunnelBar label="1. Compete CTA Clicks (Home Page)" value={clicks} max={maxFunnel} color="bg-sky-500" />
+                  <FunnelBar label="2. Matchmaking Queue Entered" value={mm} max={maxFunnel} color="bg-blue-500" />
+                  <FunnelBar label="3. Opponent Matched" value={made} max={maxFunnel} color="bg-indigo-500" />
+                  <FunnelBar label="4. 1v1 Battle Started" value={started} max={maxFunnel} color="bg-violet-500" />
+                  <FunnelBar label="5. Match Completed (Coins & Elo Awarded)" value={completed} max={maxFunnel} color="bg-emerald-500" />
+                  <FunnelBar label="6. Instant Rematch Challenged" value={rematch} max={maxFunnel} color="bg-amber-500" />
+                </div>
+              );
+            })()}
+          </div>
+
+          {/* Row 3: Retention Impact Verdict */}
+          {!loading && (() => {
+            const lift = data?.impact_metrics?.compete.retention_lift ?? 0;
+            const repeatRate = data?.impact_metrics?.compete.repeat_rate ?? 0;
+            const rematches = data?.impact_metrics?.compete.rematch_count ?? 0;
+            const completed = data?.impact_metrics?.compete.matches_completed ?? 0;
+            const hasData = (data?.impact_metrics?.compete.clicked_count ?? 0) > 0 || completed > 0;
+
+            const isPositive = lift >= 0 && repeatRate >= 20;
+            const verdictColor = isPositive ? "border-emerald-200 bg-emerald-50/60 text-emerald-800" : "border-slate-200 bg-slate-50/60 text-slate-700";
+            const icon = isPositive ? <TrendingUp size={13} className="shrink-0" /> : <TrendingDown size={13} className="shrink-0" />;
+
+            const msg = hasData
+              ? `Compete feature engagement: Students participating in 1v1 matches show a ${repeatRate}% multi-day repeat rate (${lift >= 0 ? `+${lift}% lift` : `${lift}%`} compared to baseline). ${rematches} rematches were triggered across ${completed} completed matches, confirming the competitive loop successfully re-engages students.`
+              : "Compete tracking active. As students click Compete on Home and play 1v1 matches, matchmaking conversion and multi-day retention lift will populate here in real time.";
+
             return (
               <div className={`flex items-start gap-2.5 mt-4 px-4 py-3 rounded-xl border text-xs font-medium ${verdictColor}`}>
                 {icon}

@@ -84,6 +84,21 @@ export interface ImpactMetrics {
     repeat_rate: number;
     by_feature: { feature: string; count: number }[];
   };
+  compete: {
+    clicked_count: number;
+    clicked_users: number;
+    matchmaking_started: number;
+    matches_made: number;
+    matches_started: number;
+    matches_completed: number;
+    completion_rate: number;
+    total_questions_answered: number;
+    rematch_count: number;
+    unique_players: number;
+    repeat_players: number;
+    repeat_rate: number;
+    retention_lift: number;
+  };
 }
 
 export interface FeaturesData {
@@ -460,6 +475,72 @@ export async function GET(req: NextRequest) {
       .map(([feature, count]) => ({ feature, count }))
       .sort((a, b) => b.count - a.count);
 
+    // ── Compete 1v1 Battle System Metrics ──────────────────────────────────────
+    const competeClickUsers = new Set<string>();
+    let competeClickCount = 0;
+    let competeMatchmakingStarted = 0;
+    let competeMatchesMade = 0;
+    let competeMatchesStarted = 0;
+    let competeMatchesCompleted = 0;
+    let competeQuestionsAnswered = 0;
+    let competeRematchCount = 0;
+    const competePlayerDays = new Map<string, Set<string>>();
+
+    for (const e of allEvents) {
+      const evt = (e.event_name as string) ?? "";
+      const feat = (e.feature as string) ?? "";
+      const sid = (e.student_id as string) ?? "";
+      const ts = (e.ts as string) ?? "";
+
+      const isCompete = feat === "compete" || evt.startsWith("compete_");
+      if (!isCompete) continue;
+
+      if (evt === "compete_button_clicked") {
+        competeClickCount++;
+        if (sid) competeClickUsers.add(sid);
+      }
+      if (evt === "compete_matchmaking_started") competeMatchmakingStarted++;
+      if (evt === "compete_match_made") competeMatchesMade++;
+      if (evt === "compete_match_started") competeMatchesStarted++;
+      if (evt === "compete_match_completed") competeMatchesCompleted++;
+      if (evt === "compete_question_answered" || (feat === "compete" && evt === "question_answered")) {
+        competeQuestionsAnswered++;
+      }
+      if (evt === "compete_rematch_clicked") competeRematchCount++;
+
+      if (sid && ts) {
+        if (!competePlayerDays.has(sid)) competePlayerDays.set(sid, new Set());
+        competePlayerDays.get(sid)!.add(ts.slice(0, 10));
+      }
+    }
+
+    const competeUniquePlayers = competePlayerDays.size;
+    const competeRepeatPlayers = [...competePlayerDays.values()].filter(days => days.size > 1).length;
+    const competeRepeatRate = competeUniquePlayers > 0
+      ? Math.round((competeRepeatPlayers / competeUniquePlayers) * 100)
+      : 0;
+
+    // Platform baseline repeat rate across all users
+    const allUserDays = new Map<string, Set<string>>();
+    for (const e of allEvents) {
+      const sid = (e.student_id as string) ?? "";
+      const ts = (e.ts as string) ?? "";
+      if (sid && ts) {
+        if (!allUserDays.has(sid)) allUserDays.set(sid, new Set());
+        allUserDays.get(sid)!.add(ts.slice(0, 10));
+      }
+    }
+    const allUniqueUsers = allUserDays.size;
+    const allRepeatUsers = [...allUserDays.values()].filter(days => days.size > 1).length;
+    const baselineRepeatRate = allUniqueUsers > 0
+      ? Math.round((allRepeatUsers / allUniqueUsers) * 100)
+      : 0;
+    const retentionLift = competeUniquePlayers > 0 ? competeRepeatRate - baselineRepeatRate : 0;
+
+    const competeCompletionRate = competeMatchesStarted > 0
+      ? Math.round((competeMatchesCompleted / competeMatchesStarted) * 100)
+      : 0;
+
     const impact_metrics: ImpactMetrics = {
       dailyPractice: {
         started_users: dpStartedStudents.size,
@@ -483,6 +564,21 @@ export async function GET(req: NextRequest) {
         repeat_users: hintRepeatUsers,
         repeat_rate:  hintRepeatRate,
         by_feature:   hintByFeatureArr,
+      },
+      compete: {
+        clicked_count: competeClickCount,
+        clicked_users: competeClickUsers.size,
+        matchmaking_started: competeMatchmakingStarted,
+        matches_made: competeMatchesMade,
+        matches_started: competeMatchesStarted,
+        matches_completed: competeMatchesCompleted,
+        completion_rate: competeCompletionRate,
+        total_questions_answered: competeQuestionsAnswered,
+        rematch_count: competeRematchCount,
+        unique_players: competeUniquePlayers,
+        repeat_players: competeRepeatPlayers,
+        repeat_rate: competeRepeatRate,
+        retention_lift: retentionLift,
       },
     };
 
