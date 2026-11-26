@@ -23,6 +23,7 @@ import {
   Key,
   AlertCircle,
   RefreshCw,
+  Phone,
 } from "lucide-react";
 
 interface UserDetailData {
@@ -30,6 +31,7 @@ interface UserDetailData {
     id: string;
     name: string;
     email: string;
+    phone?: string;
     avatarUrl: string;
     class: string;
     exam: string;
@@ -319,9 +321,20 @@ export default function UserProfilePage({
                   )}
                 </div>
 
-                <p className="text-xs text-slate-500 mt-1 truncate">
-                  {profile.email || "No email on record"} · ID: <code className="font-mono text-slate-600">{profile.id}</code>
-                </p>
+                <div className="flex items-center gap-x-2 gap-y-1 flex-wrap text-xs text-slate-500 dark:text-[#94a3b8] mt-1">
+                  <span className="truncate">{profile.email || "No email on record"}</span>
+                  {profile.phone && (
+                    <>
+                      <span>·</span>
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/40 font-semibold tabular-nums">
+                        <Phone size={11} />
+                        {/^\d{10}$/.test(profile.phone) ? `+91 ${profile.phone}` : profile.phone}
+                      </span>
+                    </>
+                  )}
+                  <span>·</span>
+                  <span>ID: <code className="font-mono text-slate-600 dark:text-[#cbd5e1]">{profile.id}</code></span>
+                </div>
 
                 <div className="flex items-center gap-3 mt-2 text-xs text-slate-500 flex-wrap">
                   {profile.class !== "—" && (

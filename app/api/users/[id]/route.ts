@@ -54,6 +54,11 @@ export async function GET(
       ?? authUser?.email?.split("@")[0]
       ?? id.slice(0, 8);
     const email = publicUser?.email ?? authUser?.email ?? "";
+    const rawPhone = (publicUser?.phone as string | null | undefined)
+      ?? meta.phone
+      ?? authUser?.phone
+      ?? "";
+    const phone = typeof rawPhone === "string" ? rawPhone.trim() : "";
     const avatarUrl = publicUser?.avatar_url ?? meta.avatar_url ?? meta.picture ?? "";
 
     // Active pass calculation
@@ -154,6 +159,7 @@ export async function GET(
         id,
         name,
         email,
+        phone,
         avatarUrl,
         class: publicUser?.cl ?? "—",
         exam: publicUser?.exam ?? "—",

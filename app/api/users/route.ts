@@ -88,11 +88,14 @@ export async function GET() {
         saleHoursLeft = Number((saleRemainingMs / (3600 * 1000)).toFixed(1));
       }
 
+      const rawPhone = (p as any)?.phone ?? meta.phone ?? (u as any).phone ?? "";
+      const phone = typeof rawPhone === "string" ? rawPhone.trim() : "";
+
       return {
         userId: u.id,
         name,
         email,
-        phone: (p as any)?.phone ?? meta.phone ?? (u as any).phone ?? "",
+        phone,
         avatarUrl,
         class: p?.cl ?? "—",
         exam: p?.exam ?? "—",

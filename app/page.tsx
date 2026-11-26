@@ -35,6 +35,7 @@ import {
   Smartphone,
   Monitor,
   Globe,
+  Phone,
 } from "lucide-react";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -713,6 +714,7 @@ export default function DashboardPage() {
   const [allUsers,   setAllUsers]   = useState<DirectoryUser[]>([]);
   const [userSearch, setUserSearch] = useState("");
   const [userFilter, setUserFilter] = useState<"all" | "active" | "paid" | "free" | "new">("all");
+  const [phoneSearch, setPhoneSearch] = useState("");
 
   const fetchRetention = useCallback(async (intv = retentionInterval, seg = retentionSegment) => {
     setRetentionLoading(true);
@@ -1705,7 +1707,173 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        {/* ── Row 8: All Registered Students Directory ── */}
+        {/* ── Row 8: Users With Registered Phone Numbers ── */}
+        <section className="bg-white dark:bg-[#1b1e22] rounded-[16px] border border-[#ecebe8] dark:border-white/10 shadow-[0_1px_3px_rgba(0,0,0,0.04)] overflow-hidden">
+          {(() => {
+            const phoneUsers = allUsers.filter((u) => (u.phone ?? "").trim().length > 0);
+            const coveragePct = allUsers.length > 0 ? Math.round((phoneUsers.length / allUsers.length) * 100) : 0;
+            const filteredPhoneUsers = phoneUsers.filter((u) => {
+              if (!phoneSearch.trim()) return true;
+              const q = phoneSearch.toLowerCase();
+              return (
+                u.name.toLowerCase().includes(q) ||
+                u.email.toLowerCase().includes(q) ||
+                (u.phone ?? "").toLowerCase().includes(q) ||
+                u.userId.toLowerCase().includes(q)
+              );
+            });
+
+            const fmtPhone = (raw?: string) => {
+              const s = (raw ?? "").trim();
+              return /^\d{10}$/.test(s) ? `+91 ${s}` : s;
+            };
+
+            return (
+              <>
+                <div className="px-5 pt-5 pb-4 border-b border-[#ecebe8] dark:border-white/10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                  <div>
+                    <SectionHeader
+                      title="Registered Phone Numbers"
+                      icon={Phone}
+                      sub={`${phoneUsers.length} of ${allUsers.length} users (${coveragePct}% collected) · users who have saved a mobile number`}
+                    />
+                  </div>
+
+                  <div className="relative">
+                    <input
+                      type="text"
+                      placeholder="Search name, email, or phone…"
+                      value={phoneSearch}
+                      onChange={(e) => setPhoneSearch(e.target.value)}
+                      className="w-56 sm:w-64 pl-8 pr-3 py-1.5 text-xs rounded-[8px] border border-[#ecebe8] dark:border-white/10 bg-[#f8f8f7] dark:bg-white/5 text-[#2e2e2e] dark:text-[#f3f5fa] placeholder-[#8f8a85] focus:bg-white dark:focus:bg-[#16181c] focus:outline-none focus:ring-2 focus:ring-[#1F75FE]/20 focus:border-[#1F75FE] transition"
+                    />
+                    <Search size={13} className="absolute left-2.5 top-2.5 text-[#8f8a85]" />
+                  </div>
+                </div>
+
+                {loading ? (
+                  <div className="p-5 space-y-3">
+                    {Array.from({ length: 4 }).map((_, i) => <div key={i} className="shimmer h-10 rounded" />)}
+                  </div>
+                ) : filteredPhoneUsers.length === 0 ? (
+                  <div className="p-10 text-center text-[#8f8a85] dark:text-[#868c97]">
+                    <Phone size={28} className="mx-auto mb-2 opacity-40" />
+                    <p className="text-sm font-medium">
+                      {phoneUsers.length === 0 ? "No registered phone numbers yet" : "No users match your search"}
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    {/* Mobile Card List (< sm) */}
+                    <div className="sm:hidden divide-y divide-[#ecebe8] dark:divide-white/10 max-h-[420px] overflow-y-auto">
+                      {filteredPhoneUsers.map((u) => (
+                        <div key={u.userId} className="p-4 space-y-2 hover:bg-[#f8f8f7]/60 dark:hover:bg-white/[0.02] transition-colors">
+                          <div className="flex items-start justify-between gap-3">
+                            <Link href={`/users/${u.userId}`} className="flex items-center gap-2.5 min-w-0">
+                              <UserAvatar name={u.name} avatarUrl={u.avatarUrl} gradient="emerald" />
+                              <div className="min-w-0">
+                                <p className="font-semibold text-[13px] text-[#2e2e2e] dark:text-[#f3f5fa] truncate">{u.name}</p>
+                                <p className="text-[11px] text-[#736d68] dark:text-[#868c97] truncate">{u.email || u.userId.slice(0, 8)}</p>
+                              </div>
+                            </Link>
+                            <Link
+                              href={`/users/${u.userId}`}
+                              className="shrink-0 px-2.5 py-1 rounded-[8px] bg-[#e3f1ff] text-[#1d4f86] dark:bg-sky-950/70 dark:text-sky-300 text-[11px] font-semibold"
+                            >
+                              View →
+                            </Link>
+                          </div>
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-[#dcf5e7] text-[#178a51] dark:bg-emerald-950/70 dark:text-emerald-300 font-bold tabular-nums">
+                              <Phone size={10} />
+                              {fmtPhone(u.phone)}
+                            </span>
+                            <span className="text-[#55514e] dark:text-[#b6bbc5] tabular-nums">{u.totalAttempts} solved · {timeAgo(u.lastSeen)}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Desktop Table View (≥ sm) */}
+                    <div className="hidden sm:block overflow-x-auto max-h-[460px] overflow-y-auto">
+                      <table className="w-full text-xs text-left">
+                        <thead className="bg-[#f8f8f7] dark:bg-[#16181c] text-[#475569] dark:text-[#cbd5e1] border-b border-[#ecebe8] dark:border-white/10 uppercase text-[10px] sticky top-0 z-10 font-bold tracking-wider">
+                          <tr>
+                            <th className="py-2.5 px-5">Student</th>
+                            <th className="py-2.5 px-3">Email (Gmail ID)</th>
+                            <th className="py-2.5 px-3">Phone Number</th>
+                            <th className="py-2.5 px-3">Class &amp; Exam</th>
+                            <th className="py-2.5 px-3 text-center">Questions</th>
+                            <th className="py-2.5 px-3">Status</th>
+                            <th className="py-2.5 px-3">Last Active</th>
+                            <th className="py-2.5 px-4 text-center">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#ecebe8] dark:divide-white/10">
+                          {filteredPhoneUsers.map((u) => (
+                            <tr key={u.userId} className="hover:bg-[#f8f8f7]/80 dark:hover:bg-white/[0.03] transition-colors">
+                              <td className="py-3 px-5">
+                                <Link href={`/users/${u.userId}`} className="flex items-center gap-2.5 group">
+                                  <UserAvatar name={u.name} avatarUrl={u.avatarUrl} gradient="emerald" />
+                                  <span className="font-bold text-[#0f172a] dark:text-[#ffffff] truncate max-w-[180px] group-hover:text-[#1F75FE] dark:group-hover:text-sky-300 transition-colors">
+                                    {u.name}
+                                  </span>
+                                </Link>
+                              </td>
+                              <td className="py-3 px-3 text-[#475569] dark:text-[#cbd5e1] max-w-[220px] truncate">
+                                {u.email || "—"}
+                              </td>
+                              <td className="py-3 px-3 whitespace-nowrap">
+                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-[#dcf5e7] text-[#178a51] dark:bg-emerald-950/70 dark:text-emerald-300 border border-[#b6eacd] dark:border-emerald-800/40 font-bold tabular-nums">
+                                  <Phone size={11} />
+                                  {fmtPhone(u.phone)}
+                                </span>
+                              </td>
+                              <td className="py-3 px-3">
+                                <span className="text-[#0f172a] dark:text-[#ffffff] font-semibold">{u.class}</span>
+                                <span className="text-[11px] text-[#64748b] dark:text-[#94a3b8] block">{u.exam}</span>
+                              </td>
+                              <td className="py-3 px-3 text-center">
+                                <span className={`font-bold tabular-nums text-sm ${u.totalAttempts > 0 ? "text-[#0f172a] dark:text-[#ffffff]" : "text-[#64748b] dark:text-[#94a3b8]"}`}>
+                                  {u.totalAttempts}
+                                </span>
+                              </td>
+                              <td className="py-3 px-3">
+                                {u.isPaid ? (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] font-bold text-[10px] bg-[#dcf5e7] text-[#178a51] dark:bg-emerald-950/70 dark:text-emerald-300 border border-[#b6eacd] dark:border-emerald-800/40">
+                                    <Crown size={10} className="text-[#fdba12] fill-[#fdba12]" />
+                                    Paid Pass
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-[6px] font-medium text-[10px] bg-[#f1f1ef] text-[#475569] dark:bg-white/10 dark:text-[#cbd5e1]">
+                                    Free User
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-3 px-3 text-[#55514e] dark:text-[#b6bbc5] whitespace-nowrap">
+                                {timeAgo(u.lastSeen)}
+                              </td>
+                              <td className="py-3 px-4 text-center">
+                                <Link
+                                  href={`/users/${u.userId}`}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-[#e3f1ff] text-[#1d4f86] hover:bg-[#c9e5ff] dark:bg-sky-950/70 dark:text-sky-300 dark:hover:bg-sky-900/80 font-semibold text-[11px] transition"
+                                >
+                                  View →
+                                </Link>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
+              </>
+            );
+          })()}
+        </section>
+
+        {/* ── Row 9: All Registered Students Directory ── */}
         <section className="bg-white dark:bg-[#1b1e22] rounded-[16px] border border-[#ecebe8] dark:border-white/10 shadow-[0_1px_3px_rgba(0,0,0,0.04)] overflow-hidden">
           <div className="px-5 pt-5 pb-4 border-b border-[#ecebe8] dark:border-white/10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
             <div>
@@ -1753,7 +1921,7 @@ export default function DashboardPage() {
             const filteredUsers = allUsers.filter((u) => {
               if (userSearch) {
                 const q = userSearch.toLowerCase();
-                const matches = u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q) || u.userId.toLowerCase().includes(q);
+                const matches = u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q) || (u.phone ?? "").toLowerCase().includes(q) || u.userId.toLowerCase().includes(q);
                 if (!matches) return false;
               }
               if (userFilter === "active") return u.totalAttempts > 0;
