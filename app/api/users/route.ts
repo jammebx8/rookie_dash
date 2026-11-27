@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase";
+import { fetchPaginatedSince, isActiveFeatureEvent } from "@/lib/activity";
 
 export const dynamic = "force-dynamic";
 
@@ -7,17 +8,73 @@ export async function GET() {
   try {
     const sb = createServerSupabaseClient();
 
-    const [authList, publicUsersRes, attRes, entRes, ordRes] = await Promise.all([
+    const [
+      authList,
+      publicUsersRes,
+      attRes,
+      activityRes,
+      testAttemptsRes,
+      testAnswersRes,
+      analyticsRes,
+      sessionsRes,
+      entRes,
+      ordRes,
+    ] = await Promise.all([
       sb.auth.admin.listUsers({ perPage: 1000 }),
       sb.from("users").select("id, name, email, cl, exam, avatar_url, rookieCoinsEarned, created_at, phone").limit(1000),
-      sb.from("attempts").select("student_id, created_at").order("created_at", { ascending: false }).limit(5000),
+      fetchPaginatedSince<{ student_id: string | null; created_at: string }>(
+        sb,
+        "attempts",
+        "student_id, created_at",
+        "created_at",
+        undefined,
+        50000
+      ),
+      fetchPaginatedSince<{ user_id: string | null; answered_at: string }>(
+        sb,
+        "user_activity",
+        "user_id, answered_at",
+        "answered_at",
+        undefined,
+        50000
+      ),
+      fetchPaginatedSince<{ id: string; user_id: string | null; created_at: string; started_at: string | null; submitted_at: string | null }>(
+        sb,
+        "test_attempts",
+        "id, user_id, created_at, started_at, submitted_at",
+        "created_at",
+        undefined,
+        10000
+      ),
+      fetchPaginatedSince<{ attempt_id: string; q_status: string; updated_at: string }>(
+        sb,
+        "test_answers",
+        "attempt_id, q_status, updated_at",
+        "updated_at",
+        undefined,
+        50000
+      ),
+      fetchPaginatedSince<{ student_id: string | null; event_name: string; feature: string | null; ts: string }>(
+        sb,
+        "analytics_events",
+        "student_id, event_name, feature, ts",
+        "ts",
+        undefined,
+        50000
+      ),
+      sb.from("user_recent_session").select("user_id, updated_at").limit(5000),
       sb.from("entitlements").select("user_id, plan_id, access_until"),
       sb.from("orders").select("user_id, status, plan_id"),
     ]);
 
     const authUsers = authList.data?.users ?? [];
     const publicUsers = publicUsersRes.data ?? [];
-    const attempts = attRes.data ?? [];
+    const attempts = attRes.data;
+    const activities = activityRes.data;
+    const testAttempts = testAttemptsRes.data;
+    const testAnswers = testAnswersRes.data;
+    const analytics = analyticsRes.data;
+    const sessions = sessionsRes.data ?? [];
     const entitlements = entRes.data ?? [];
     const orders = ordRes.data ?? [];
 
@@ -34,19 +91,61 @@ export async function GET() {
     publicUsers.forEach((p) => publicUserMap.set(p.id, p));
 
     const attemptsCountMap = new Map<string, number>();
-    const lastAttemptMap = new Map<string, string>();
+    const lastActivityMap = new Map<string, string>();
+    const activeUserSet = new Set<string>();
+
+    const bumpLastSeen = (uid: string, ts?: string | null) => {
+      if (!uid || !ts) return;
+      activeUserSet.add(uid);
+      if (!lastActivityMap.has(uid) || ts > lastActivityMap.get(uid)!) {
+        lastActivityMap.set(uid, ts);
+      }
+    };
+
     attempts.forEach((a) => {
-      const uid = a.student_id;
+      if (!a.student_id) return;
+      attemptsCountMap.set(a.student_id, (attemptsCountMap.get(a.student_id) ?? 0) + 1);
+      bumpLastSeen(a.student_id, a.created_at);
+    });
+
+    activities.forEach((a) => {
+      if (!a.user_id) return;
+      bumpLastSeen(a.user_id, a.answered_at);
+    });
+
+    sessions.forEach((s) => {
+      if (s.user_id) bumpLastSeen(s.user_id as string, s.updated_at as string);
+    });
+
+    const attemptOwnerMap = new Map<string, string>();
+    testAttempts.forEach((t) => {
+      if (!t.user_id) return;
+      attemptOwnerMap.set(t.id, t.user_id);
+      bumpLastSeen(t.user_id, t.submitted_at || t.started_at || t.created_at);
+    });
+
+    testAnswers.forEach((ta) => {
+      if (ta.q_status !== "answered" && ta.q_status !== "marked_answered") return;
+      const uid = attemptOwnerMap.get(ta.attempt_id);
       if (!uid) return;
       attemptsCountMap.set(uid, (attemptsCountMap.get(uid) ?? 0) + 1);
-      if (!lastAttemptMap.has(uid) || a.created_at > lastAttemptMap.get(uid)!) {
-        lastAttemptMap.set(uid, a.created_at);
+      bumpLastSeen(uid, ta.updated_at);
+    });
+
+    analytics.forEach((ae) => {
+      if (!ae.student_id || !isActiveFeatureEvent(ae.event_name)) return;
+      bumpLastSeen(ae.student_id, ae.ts);
+      if (
+        ae.event_name === "compete_question_answered" ||
+        (ae.feature === "compete" && ae.event_name === "question_answered") ||
+        (ae.feature === "similar" && ae.event_name === "question_answered")
+      ) {
+        attemptsCountMap.set(ae.student_id, (attemptsCountMap.get(ae.student_id) ?? 0) + 1);
       }
     });
 
     const nowTime = Date.now();
     const ONE_DAY_MS = 24 * 3600 * 1000;
-    const FORTY_EIGHT_HOURS_MS = 48 * 3600 * 1000;
 
     const users = authUsers.map((u) => {
       const p = publicUserMap.get(u.id);
@@ -56,12 +155,13 @@ export async function GET() {
       const email = p?.email ?? u.email ?? "";
       const avatarUrl = p?.avatar_url ?? meta.avatar_url ?? meta.picture ?? "";
       const totalAttempts = attemptsCountMap.get(u.id) ?? 0;
-      const lastSeen = lastAttemptMap.get(u.id) ?? u.last_sign_in_at ?? u.created_at;
+      const isActive = activeUserSet.has(u.id) || totalAttempts > 0;
+      const lastSeen = lastActivityMap.get(u.id) ?? u.last_sign_in_at ?? u.created_at;
       const isPaid = paidUserMap.has(u.id);
       const signupAgeMs = nowTime - new Date(u.created_at).getTime();
 
-      // Resolve user pricing & sale status
-      let currentPrice = 999;
+      // Standard annual price is ₹399 unless a custom sale is active
+      let currentPrice = 399;
       let saleType: "custom" | "welcome" | "none" = "none";
       let saleExpiresAt: string | null = null;
       let saleRemainingMs = 0;
@@ -79,13 +179,6 @@ export async function GET() {
         saleExpiresAt = customSale.expires_at;
         saleRemainingMs = Math.max(0, new Date(customSale.expires_at).getTime() - nowTime);
         saleHoursLeft = Number((saleRemainingMs / (3600 * 1000)).toFixed(1));
-      } else if (signupAgeMs < FORTY_EIGHT_HOURS_MS) {
-        currentPrice = 399;
-        saleType = "welcome";
-        const welcomeEndMs = new Date(u.created_at).getTime() + FORTY_EIGHT_HOURS_MS;
-        saleExpiresAt = new Date(welcomeEndMs).toISOString();
-        saleRemainingMs = Math.max(0, welcomeEndMs - nowTime);
-        saleHoursLeft = Number((saleRemainingMs / (3600 * 1000)).toFixed(1));
       }
 
       const rawPhone = (p as any)?.phone ?? meta.phone ?? (u as any).phone ?? "";
@@ -102,6 +195,7 @@ export async function GET() {
         rookieCoins: p?.rookieCoinsEarned ?? 0,
         createdAt: u.created_at,
         totalAttempts,
+        isActive,
         lastSeen,
         isPaid,
         planId: paidUserMap.get(u.id) ?? "free",

@@ -11,6 +11,7 @@
 import { NextRequest } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase";
 import { getUserProfiles } from "@/lib/getUserProfiles";
+import { fetchUnifiedActiveEvents } from "@/lib/activity";
 
 export const dynamic = "force-dynamic";
 
@@ -52,12 +53,13 @@ export async function GET(req: NextRequest) {
     const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 
     // ── 1. Fetch data in parallel ─────────────────────────────────────────────
-    const [allAttempts, actRes, entRes, ordersRes, usersRes] = await Promise.all([
+    const [allAttempts, actRes, unifiedRes, entRes, ordersRes, usersRes] = await Promise.all([
       fetchAllAttempts(sb),
       sb
         .from("user_activity")
         .select("user_id, answered_at, chapter_title, subject_name")
         .limit(50000),
+      fetchUnifiedActiveEvents(sb),
       sb.from("entitlements").select("user_id, access_until"),
       sb.from("orders").select("user_id, status"),
       sb.auth.admin.listUsers({ perPage: 1000 }),
@@ -158,6 +160,32 @@ export async function GET(req: NextRequest) {
       }
       if (!userFirstChapter.has(uid) && r.chapter_title) {
         userFirstChapter.set(uid, `${r.subject_name ?? ""} · ${r.chapter_title}`);
+      }
+    });
+
+    // Include unified activity across all features (custom tests, mock tests, compete, daily practice, etc.)
+    unifiedRes.events.forEach(({ uid, ts, day }) => {
+      if (!uid) return;
+      if (segment === "paid" && !paidUserIds.has(uid)) return;
+      if (segment === "free" && paidUserIds.has(uid)) return;
+
+      const week = getWeekKey(ts);
+      const month = ts.slice(0, 7);
+
+      if (!userDays.has(uid)) userDays.set(uid, new Set());
+      userDays.get(uid)!.add(day);
+
+      if (!userWeeks.has(uid)) userWeeks.set(uid, new Set());
+      userWeeks.get(uid)!.add(week);
+
+      if (!userMonths.has(uid)) userMonths.set(uid, new Set());
+      userMonths.get(uid)!.add(month);
+
+      if (!userFirstActivity.has(uid) || ts < userFirstActivity.get(uid)!) {
+        userFirstActivity.set(uid, ts);
+      }
+      if (!userLastActivity.has(uid) || ts > userLastActivity.get(uid)!) {
+        userLastActivity.set(uid, ts);
       }
     });
 
@@ -440,6 +468,13 @@ export async function GET(req: NextRequest) {
       if (segment === "free" && paidUserIds.has(uid)) return;
       if (d >= lastMonthStart && d <= lastMonthEnd) lastMonthSet.add(uid);
       if (d >= thisMonthStart) thisMonthSet.add(uid);
+    });
+    unifiedRes.events.forEach(({ uid, day }) => {
+      if (!uid) return;
+      if (segment === "paid" && !paidUserIds.has(uid)) return;
+      if (segment === "free" && paidUserIds.has(uid)) return;
+      if (day >= lastMonthStart && day <= lastMonthEnd) lastMonthSet.add(uid);
+      if (day >= thisMonthStart) thisMonthSet.add(uid);
     });
 
     const monthlyRetained = [...lastMonthSet].filter((uid) => thisMonthSet.has(uid)).length;

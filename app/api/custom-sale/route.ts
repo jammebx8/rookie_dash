@@ -21,7 +21,7 @@ export async function GET(req: NextRequest) {
 
     const user = userData.user;
     const now = new Date();
-    const basePrice = 999;
+    const basePrice = 399;
 
     // 1. Check custom sale in app_metadata
     let activeCustomSale: {
@@ -82,22 +82,13 @@ export async function GET(req: NextRequest) {
       tableExists = false;
     }
 
-    // 2. Check 48h welcome sale
-    const signupMs = new Date(user.created_at).getTime();
-    const welcomeEndMs = signupMs + 48 * 3600 * 1000;
-    const isWelcomeLive = now.getTime() < welcomeEndMs;
-    const welcomeRemainingMs = Math.max(0, welcomeEndMs - now.getTime());
-
-    // 3. Determine effective price
+    // 2. Standard yearly base price is ₹399
     let effectivePrice = basePrice;
     let effectiveSaleType: "custom" | "welcome" | "none" = "none";
 
     if (activeCustomSale) {
       effectivePrice = activeCustomSale.customPrice;
       effectiveSaleType = "custom";
-    } else if (isWelcomeLive) {
-      effectivePrice = 399;
-      effectiveSaleType = "welcome";
     }
 
     return NextResponse.json({
@@ -107,10 +98,10 @@ export async function GET(req: NextRequest) {
       effectiveSaleType,
       activeCustomSale,
       welcomeSale: {
-        isActive: isWelcomeLive,
-        expiresAt: new Date(welcomeEndMs).toISOString(),
-        remainingMs: welcomeRemainingMs,
-        remainingHours: Number((welcomeRemainingMs / (3600 * 1000)).toFixed(1)),
+        isActive: false,
+        expiresAt: null,
+        remainingMs: 0,
+        remainingHours: 0,
       },
       tableExists,
     });

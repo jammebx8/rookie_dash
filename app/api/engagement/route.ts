@@ -2,7 +2,10 @@
  * /api/engagement
  *
  * Definitions (as specified):
- *   Active Users = users with activity in attempts, user_activity, OR user_recent_session today
+ *   Active Users = users with activity in ANY product feature today:
+ *     attempts, user_activity, user_recent_session, custom tests / mock tests
+ *     (test_attempts / test_answers), or analytics_events feature usage
+ *     (compete, daily_practice, practice, question_viewer, similar, etc.)
  *   DAU = active users today (above definition)
  *   WAU = unique active users over last 7 days (same union)
  *   MAU = unique active users over last 30 days (same union)
@@ -11,6 +14,7 @@
  */
 import { createServerSupabaseClient } from "@/lib/supabase";
 import { getUserProfiles } from "@/lib/getUserProfiles";
+import { fetchUnifiedActiveEvents } from "@/lib/activity";
 
 export const dynamic = "force-dynamic";
 
@@ -20,7 +24,6 @@ export async function GET() {
 
     const todayStart = new Date();
     todayStart.setHours(0, 0, 0, 0);
-    const todayISO = todayStart.toISOString();
 
     const sevenDaysAgo = new Date(Date.now() - 6 * 86400000);
     sevenDaysAgo.setHours(0, 0, 0, 0);
@@ -30,30 +33,10 @@ export async function GET() {
     thirtyDaysAgo.setHours(0, 0, 0, 0);
     const thirtyDaysISO = thirtyDaysAgo.toISOString();
 
-    // Fetch all activity sources + analytics events in parallel for last 30 days
-    const [activityRes, attemptsRes, sessionsRes, analyticsRes] = await Promise.all([
-      // user_activity — primary engagement signal
-      sb
-        .from("user_activity")
-        .select("user_id, answered_at")
-        .gte("answered_at", thirtyDaysISO)
-        .not("user_id", "is", null)
-        .limit(50000),
+    // Fetch unified feature activity across all features + analytics_events for traffic/devices
+    const [unified, analyticsRes] = await Promise.all([
+      fetchUnifiedActiveEvents(sb, thirtyDaysISO),
 
-      // attempts — raw attempt events (student_id, created_at)
-      sb
-        .from("attempts")
-        .select("student_id, created_at")
-        .gte("created_at", thirtyDaysISO)
-        .limit(50000),
-
-      // user_recent_session — updated_at signals a session event
-      sb
-        .from("user_recent_session")
-        .select("user_id, updated_at")
-        .gte("updated_at", thirtyDaysISO),
-
-      // analytics_events — tracks website visits, page views, and device metadata
       sb
         .from("analytics_events")
         .select("student_id, session_id, event_name, ts, metadata")
@@ -61,25 +44,10 @@ export async function GET() {
         .limit(50000),
     ]);
 
-    const errors: Record<string, string> = {};
-    if (activityRes.error)  errors.activity  = activityRes.error.message;
-    if (attemptsRes.error)  errors.attempts  = attemptsRes.error.message;
-    if (sessionsRes.error)  errors.sessions  = sessionsRes.error.message;
+    const errors: Record<string, string> = { ...unified.errors };
     if (analyticsRes.error) errors.analytics = analyticsRes.error.message;
 
-    // ── Normalise all sources into { uid, day } tuples ────────────────────────
-    type Event = { uid: string; day: string };
-    const events: Event[] = [];
-
-    (activityRes.data ?? []).forEach((r) => {
-      if (r.user_id) events.push({ uid: r.user_id as string, day: (r.answered_at as string).slice(0, 10) });
-    });
-    (attemptsRes.data ?? []).forEach((r) => {
-      if (r.student_id) events.push({ uid: r.student_id as string, day: (r.created_at as string).slice(0, 10) });
-    });
-    (sessionsRes.data ?? []).forEach((r) => {
-      if (r.user_id) events.push({ uid: r.user_id as string, day: (r.updated_at as string).slice(0, 10) });
-    });
+    const events = unified.events;
 
     const todayStr       = todayStart.toISOString().slice(0, 10);
     const sevenDaysStr   = sevenDaysISO.slice(0, 10);

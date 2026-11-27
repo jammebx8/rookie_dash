@@ -217,7 +217,7 @@ export default function UserProfilePage({
       } else {
         setSaleMessage({
           type: "success",
-          text: "Custom sale cancelled. Pricing has reverted to standard base price (₹999).",
+          text: "Custom sale cancelled. Pricing has reverted to standard base price (₹399).",
         });
         setShowCancelModal(false);
         setAdminPassword("");
@@ -375,14 +375,9 @@ export default function UserProfilePage({
                       <Sparkles size={11} className="text-[#ff4f7b]" />
                       Custom Sale Active · ₹{data.salePricing.activeCustomSale.customPrice}
                     </span>
-                  ) : data.salePricing?.welcomeSale?.isActive ? (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-[6px] text-xs font-bold bg-[#e3f1ff] text-[#2a6fb5] border border-[#c9e5ff] dark:bg-sky-950/70 dark:text-sky-300 dark:border-sky-800/40">
-                      <Clock size={11} className="text-[#2a6fb5]" />
-                      48h Welcome Sale Active (60% OFF) · ₹399
-                    </span>
                   ) : (
                     <span className="inline-flex items-center px-2.5 py-0.5 rounded-[6px] text-xs font-semibold bg-[#f1f1ef] text-[#55514e] border border-[#ecebe8] dark:bg-white/10 dark:text-[#b6bbc5] dark:border-white/10">
-                      Base Price · ₹999
+                      Base Price · ₹399
                     </span>
                   )}
                 </div>
@@ -390,11 +385,11 @@ export default function UserProfilePage({
                 <div className="text-xs text-[#55514e] dark:text-[#b6bbc5] mt-1 space-y-0.5">
                   <p>
                     Effective price on platform &amp; Razorpay checkout:{" "}
-                    <strong className="text-[#2e2e2e] dark:text-[#f3f5fa] font-bold text-sm">₹{data.salePricing?.effectivePrice ?? 999}</strong>
-                    <span className="text-[#736d68] dark:text-[#868c97] ml-1">/ year (Base: ₹999)</span>
+                    <strong className="text-[#2e2e2e] dark:text-[#f3f5fa] font-bold text-sm">₹{data.salePricing?.effectivePrice ?? 399}</strong>
+                    <span className="text-[#736d68] dark:text-[#868c97] ml-1">/ year (Base: ₹399)</span>
                   </p>
 
-                  {data.salePricing?.activeCustomSale && (
+                  {data.salePricing?.activeCustomSale ? (
                     <p className="text-[#ff4f7b] dark:text-rose-400 font-medium">
                       ⏱️ Sale expires in{" "}
                       <strong>
@@ -408,20 +403,9 @@ export default function UserProfilePage({
                         minute: "2-digit",
                       })}) · <em>&quot;{data.salePricing.activeCustomSale.reason}&quot;</em>
                     </p>
-                  )}
-
-                  {!data.salePricing?.activeCustomSale && data.salePricing?.welcomeSale?.isActive && (
-                    <p className="text-[#059669] dark:text-emerald-400 font-medium">
-                      ⏱️ 48-hour new signup timer:{" "}
-                      <strong>{data.salePricing.welcomeSale.remainingHours}h remaining</strong>{" "}
-                      until {new Date(data.salePricing.welcomeSale.expiresAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}.
-                      Price automatically flips to ₹999 when timer reaches zero.
-                    </p>
-                  )}
-
-                  {!data.salePricing?.activeCustomSale && !data.salePricing?.welcomeSale?.isActive && (
+                  ) : (
                     <p className="text-[#736d68] dark:text-[#868c97]">
-                      48-hour welcome timer has expired. This student currently pays the base annual price of ₹999.
+                      Standard annual Rookie Pass price of ₹399 / year.
                     </p>
                   )}
                 </div>
@@ -844,7 +828,7 @@ export default function UserProfilePage({
             <div className="bg-white dark:bg-[#1b1e22] rounded-[16px] max-w-sm w-full p-5 shadow-2xl border border-[#ecebe8] dark:border-white/10 space-y-3">
               <h3 className="text-sm font-bold text-[#0f172a] dark:text-[#ffffff]">Cancel Custom Sale</h3>
               <p className="text-xs text-[#64748b] dark:text-[#94a3b8]">
-                Are you sure you want to cancel the custom discount for {profile.name}? Price will immediately revert to standard base price (₹999).
+                Are you sure you want to cancel the custom discount for {profile.name}? Price will immediately revert to standard base price (₹399).
               </p>
               <div>
                 <label className="text-xs font-semibold text-[#0f172a] dark:text-[#ffffff] block mb-1">Admin Password</label>

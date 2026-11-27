@@ -15,6 +15,7 @@
  */
 import { NextRequest } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase";
+import { fetchPaginatedSince } from "@/lib/activity";
 
 export const dynamic = "force-dynamic";
 
@@ -176,7 +177,7 @@ export async function GET(req: NextRequest) {
     const iso30 = thirtyDaysAgo.toISOString();
 
     // ── Fetch paid users for segmentation + all events in parallel ──────────
-    const [rawAllEvents, solutionRes, testRes, entRes, ordersRes] = await Promise.all([
+    const [rawAllEvents, solutionRes, testRes, entRes, ordersRes, testAttemptsRes, testAnswersRes] = await Promise.all([
       fetchAllAnalyticsEvents(sb, iso30),
 
       sb
@@ -196,6 +197,22 @@ export async function GET(req: NextRequest) {
 
       sb.from("entitlements").select("user_id, access_until"),
       sb.from("orders").select("user_id, status"),
+      fetchPaginatedSince<{ id: string; user_id: string | null; config: Record<string, unknown> | null }>(
+        sb,
+        "test_attempts",
+        "id, user_id, config",
+        "created_at",
+        undefined,
+        10_000
+      ),
+      fetchPaginatedSince<{ attempt_id: string; q_status: string; updated_at: string }>(
+        sb,
+        "test_answers",
+        "attempt_id, q_status, updated_at",
+        "updated_at",
+        iso30,
+        50_000
+      ),
     ]);
 
     const nowIso = new Date().toISOString();
@@ -227,11 +244,35 @@ export async function GET(req: NextRequest) {
       const feat  = (e.feature    as string | null) ?? "unknown";
       const evt   = (e.event_name as string)        ?? "unknown";
       const sid   = (e.student_id as string | null) ?? "";
+      // Custom Test and Mock Test question_answered counts come authoritatively from test_answers below
+      if ((feat === "custom_test" || feat === "mock_test") && evt === "question_answered") continue;
       const key   = `${feat}::${evt}`;
       if (!countMap.has(key)) countMap.set(key, { events: 0, students: new Set() });
       const bucket = countMap.get(key)!;
       bucket.events++;
       if (sid) bucket.students.add(sid);
+    }
+
+    // Authoritative deduplicated question_answered counts for custom_test & mock_test
+    const testAttemptMap = new Map<string, { userId: string; isPyq: boolean }>();
+    for (const ta of testAttemptsRes.data) {
+      if (!ta.user_id) continue;
+      testAttemptMap.set(ta.id, { userId: ta.user_id, isPyq: Boolean(ta.config?.isPyq) });
+    }
+    const testRepeatEvents: { feature: string; student_id: string; ts: string }[] = [];
+    for (const ans of testAnswersRes.data) {
+      if (ans.q_status !== "answered" && ans.q_status !== "marked_answered") continue;
+      const parent = testAttemptMap.get(ans.attempt_id);
+      if (!parent) continue;
+      if (segment === "paid" && !paidUserIds.has(parent.userId)) continue;
+      if (segment === "free" && paidUserIds.has(parent.userId)) continue;
+      const feat = parent.isPyq ? "mock_test" : "custom_test";
+      const key = `${feat}::question_answered`;
+      if (!countMap.has(key)) countMap.set(key, { events: 0, students: new Set() });
+      const bucket = countMap.get(key)!;
+      bucket.events++;
+      bucket.students.add(parent.userId);
+      testRepeatEvents.push({ feature: feat, student_id: parent.userId, ts: ans.updated_at });
     }
 
     const feature_counts: FeatureCount[] = [];
@@ -264,6 +305,15 @@ export async function GET(req: NextRequest) {
       userMap.get(sid)!.add(day);
 
       featEventCounts.set(feat, (featEventCounts.get(feat) ?? 0) + 1);
+    }
+
+    for (const te of testRepeatEvents) {
+      const day = te.ts.slice(0, 10);
+      if (!featUserDays.has(te.feature)) featUserDays.set(te.feature, new Map());
+      const userMap = featUserDays.get(te.feature)!;
+      if (!userMap.has(te.student_id)) userMap.set(te.student_id, new Set());
+      userMap.get(te.student_id)!.add(day);
+      featEventCounts.set(te.feature, (featEventCounts.get(te.feature) ?? 0) + 1);
     }
 
     const repeat_feature_usage: RepeatFeatureUsage[] = [];

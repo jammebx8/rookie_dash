@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase";
+import { isActiveFeatureEvent } from "@/lib/activity";
 
 export const dynamic = "force-dynamic";
 
@@ -23,6 +24,7 @@ export async function GET(
       entitlementsRes,
       streakRes,
       recentSessionRes,
+      analyticsRes,
     ] = await Promise.all([
       sb.auth.admin.getUserById(id),
       sb.from("users").select("*").eq("id", id).single(),
@@ -33,6 +35,7 @@ export async function GET(
       sb.from("entitlements").select("plan_id, access_until, granted_at").eq("user_id", id),
       sb.from("user_streaks").select("current_streak, longest_streak").eq("user_id", id).single(),
       sb.from("user_recent_session").select("chapter_title, subject_name, updated_at").eq("user_id", id).single(),
+      sb.from("analytics_events").select("event_name, feature, ts").eq("student_id", id).order("ts", { ascending: false }).limit(500),
     ]);
 
     const authUser = authRes.data?.user;
@@ -44,6 +47,7 @@ export async function GET(
     const entitlements = entitlementsRes.data ?? [];
     const streak = streakRes.data;
     const recentSession = recentSessionRes.data;
+    const analyticsEvents = (analyticsRes.data ?? []).filter((e) => isActiveFeatureEvent(e.event_name as string));
 
     // Resolve name, email, avatar
     const meta = (authUser?.user_metadata ?? {}) as Record<string, string>;
@@ -73,16 +77,27 @@ export async function GET(
     const timeSamples = attempts.map((a) => a.time_taken_sec).filter((t): t is number => typeof t === "number" && t > 0);
     const avgTimeSec = timeSamples.length > 0 ? Math.round(timeSamples.reduce((a, b) => a + b, 0) / timeSamples.length) : 0;
 
-    // Distinct active days
+    // Distinct active days (all features)
     const activeDaysSet = new Set<string>();
     attempts.forEach((a) => activeDaysSet.add(a.created_at.slice(0, 10)));
     activity.forEach((a) => activeDaysSet.add((a.answered_at as string).slice(0, 10)));
+    tests.forEach((t) => {
+      if (t.created_at) activeDaysSet.add((t.created_at as string).slice(0, 10));
+    });
+    analyticsEvents.forEach((e) => {
+      if (e.ts) activeDaysSet.add((e.ts as string).slice(0, 10));
+    });
 
     // Latest activity
-    let lastSeen = recentSession?.updated_at as string | undefined;
-    if (!lastSeen && attempts.length > 0) lastSeen = attempts[0].created_at;
-    if (!lastSeen && activity.length > 0) lastSeen = activity[0].answered_at as string;
-    if (!lastSeen) lastSeen = authUser?.last_sign_in_at ?? authUser?.created_at ?? "";
+    const latestCandidates = [
+      recentSession?.updated_at as string | undefined,
+      attempts[0]?.created_at as string | undefined,
+      activity[0]?.answered_at as string | undefined,
+      tests[0]?.created_at as string | undefined,
+      analyticsEvents[0]?.ts as string | undefined,
+    ].filter((x): x is string => Boolean(x));
+    latestCandidates.sort((a, b) => b.localeCompare(a));
+    const lastSeen = latestCandidates[0] ?? authUser?.last_sign_in_at ?? authUser?.created_at ?? "";
 
     // Chapter breakdown
     const chapterMap = new Map<string, {
@@ -138,20 +153,11 @@ export async function GET(
       };
     }
 
-    // 48h Welcome sale info
-    const signupMs = new Date(authUser?.created_at ?? publicUser?.created_at ?? now).getTime();
-    const welcomeEndMs = signupMs + 48 * 3600 * 1000;
-    const isWelcomeLive = now.getTime() < welcomeEndMs;
-    const welcomeRemainingMs = Math.max(0, welcomeEndMs - now.getTime());
-
-    let effectivePrice = 999;
+    let effectivePrice = 399;
     let saleType: "custom" | "welcome" | "none" = "none";
     if (activeCustomSale) {
       effectivePrice = activeCustomSale.customPrice;
       saleType = "custom";
-    } else if (isWelcomeLive) {
-      effectivePrice = 399;
-      saleType = "welcome";
     }
 
     return NextResponse.json({
@@ -173,15 +179,15 @@ export async function GET(
         accessUntil: activePass?.access_until ?? null,
       },
       salePricing: {
-        basePrice: 999,
+        basePrice: 399,
         effectivePrice,
         saleType,
         activeCustomSale,
         welcomeSale: {
-          isActive: isWelcomeLive,
-          expiresAt: new Date(welcomeEndMs).toISOString(),
-          remainingMs: welcomeRemainingMs,
-          remainingHours: Number((welcomeRemainingMs / (3600 * 1000)).toFixed(1)),
+          isActive: false,
+          expiresAt: null,
+          remainingMs: 0,
+          remainingHours: 0,
         },
       },
       kpis: {

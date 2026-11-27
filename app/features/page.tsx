@@ -63,6 +63,14 @@ const FEATURES: {
     badge: "bg-violet-50 text-violet-700 border-violet-100",
   },
   {
+    key:   "mock_test",
+    label: "Mock Tests (PYQ)",
+    desc:  "Full-length previous year paper mock shifts",
+    bar:   "bg-orange-500",
+    dot:   "bg-orange-500",
+    badge: "bg-orange-50 text-orange-700 border-orange-100",
+  },
+  {
     key:   "compete",
     label: "Compete (1v1 Academic Battle)",
     desc:  "Real-time 1v1 battle system with Elo rating & Rookie Coins",
@@ -192,9 +200,12 @@ export default function FeaturesPage() {
 
   // ── Compute answered counts per feature ────────────────────────────────────
   const answeredByFeature = FEATURES.map(f => {
-    const row = data?.feature_counts.find(
-      fc => fc.feature === f.key && fc.event_name === "question_answered",
-    );
+    const row = f.key === "compete"
+      ? (data?.feature_counts.find(fc => fc.feature === "compete" && fc.event_name === "compete_question_answered")
+        ?? data?.feature_counts.find(fc => fc.feature === "compete" && fc.event_name === "question_answered"))
+      : data?.feature_counts.find(
+          fc => fc.feature === f.key && fc.event_name === "question_answered",
+        );
     return { ...f, count: row?.event_count ?? 0, students: row?.unique_students ?? 0 };
   });
 

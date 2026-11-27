@@ -1028,13 +1028,9 @@ export default function RevenuePage() {
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] font-bold text-[10px] bg-[#fff1f4] text-[#ff4f7b] dark:bg-rose-950/70 dark:text-rose-300">
                               <Sparkles size={10} /> ₹{u.currentPrice} ({u.saleHoursLeft}h left)
                             </span>
-                          ) : u.saleType === "welcome" ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] font-bold text-[10px] bg-[#e3f1ff] text-[#2a6fb5] dark:bg-sky-950/70 dark:text-sky-300">
-                              <Clock size={10} /> ₹399 (60% OFF · {u.saleHoursLeft}h left)
-                            </span>
                           ) : (
                             <span className="inline-flex items-center px-2 py-0.5 rounded-[6px] font-medium text-[10px] bg-[#f1f1ef] text-[#55514e] dark:bg-white/10 dark:text-[#b6bbc5]">
-                              ₹999 (Sale Expired)
+                              ₹399 (Standard Base)
                             </span>
                           )}
                         </div>
@@ -1159,19 +1155,12 @@ export default function RevenuePage() {
                                 </span>
                                 <span className="text-[10px] text-[#ff4f7b] dark:text-rose-400 font-medium">⚡ {u.saleHoursLeft}h left</span>
                               </div>
-                            ) : u.saleType === "welcome" ? (
-                              <div className="flex flex-col gap-0.5">
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] font-bold text-[10px] bg-[#e3f1ff] text-[#2a6fb5] dark:bg-sky-950/70 dark:text-sky-300 w-fit">
-                                  <Clock size={10} /> ₹399 (60% OFF)
-                                </span>
-                                <span className="text-[10px] text-[#2a6fb5] dark:text-sky-400 font-medium">⏱️ {u.saleHoursLeft}h left</span>
-                              </div>
                             ) : (
                               <div className="flex flex-col gap-0.5">
                                 <span className="inline-flex items-center px-2 py-0.5 rounded-[6px] font-medium text-[10px] bg-[#f1f1ef] text-[#55514e] dark:bg-white/10 dark:text-[#b6bbc5] w-fit">
-                                  ₹999 (Standard Base)
+                                  ₹399 (Standard Base)
                                 </span>
-                                <span className="text-[10px] text-[#736d68] dark:text-[#868c97]">Sale expired</span>
+                                <span className="text-[10px] text-[#736d68] dark:text-[#868c97]">Standard yearly price</span>
                               </div>
                             )}
                           </td>
@@ -1393,7 +1382,7 @@ export default function RevenuePage() {
                   Sale Price for Rookie Pass Yearly (₹)
                 </label>
                 <div className="grid grid-cols-4 gap-2 mb-2">
-                  {["299", "399", "499", "599"].map((p) => (
+                  {["149", "199", "249", "299"].map((p) => (
                     <button
                       key={p}
                       type="button"

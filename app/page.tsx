@@ -46,10 +46,20 @@ interface WeekDay {
   users: number;
 }
 
+interface FeatureBreakdownItem {
+  feature: string;
+  label: string;
+  count: number;
+  uniqueUsers: number;
+  pct: number;
+  accuracyRate: number | null;
+}
+
 interface Chapter {
   title: string;
   count: number;
   subject: string;
+  byFeature?: { feature: string; label: string; count: number }[];
 }
 
 interface RecentUser {
@@ -73,6 +83,7 @@ interface DirectoryUser {
   rookieCoins: number;
   createdAt: string;
   totalAttempts: number;
+  isActive?: boolean;
   lastSeen: string;
   isPaid: boolean;
   planId: string;
@@ -112,6 +123,7 @@ interface LimitExceededUser {
 interface MetricsData {
   activeStudentsToday: number;
   totalQuestionsToday: number;
+  featureBreakdown?: FeatureBreakdownItem[];
   avgTimeSec: number;
   accuracyRate: number;
   retention: number;
@@ -857,7 +869,18 @@ export default function DashboardPage() {
           <StatCard icon={Users}     label="Total Accounts" value={loading ? "—" : (signups?.totalAccounts ?? 0).toLocaleString()} sub="auth.users" accent="default" loading={loading} />
           <StatCard icon={UserCheck} label="Students"       value={loading ? "—" : (signups?.totalStudents ?? 0).toLocaleString()} sub={`${signups?.conversionRate ?? 0}% converted`} accent="indigo" loading={loading} />
           <StatCard icon={Zap}       label="Active Today"   value={loading ? "—" : (engagement?.dau ?? 0)}                        sub="DAU" accent="green" trend="up" loading={loading} />
-          <StatCard icon={BookOpen}  label="Questions"      value={loading ? "—" : metrics?.totalQuestionsToday ?? 0}              sub="solved today" accent="indigo" loading={loading} />
+          <StatCard
+            icon={BookOpen}
+            label="Questions"
+            value={loading ? "—" : metrics?.totalQuestionsToday ?? 0}
+            sub={
+              metrics?.featureBreakdown?.[0] && metrics.featureBreakdown[0].count > 0
+                ? `top: ${metrics.featureBreakdown[0].label} (${metrics.featureBreakdown[0].count})`
+                : "solved today (all features)"
+            }
+            accent="indigo"
+            loading={loading}
+          />
           <StatCard icon={Target}    label="Accuracy"       value={loading ? "—" : `${metrics?.accuracyRate ?? 0}%`}               sub="correct today" accent="green" loading={loading} />
           <StatCard icon={Clock}     label="Avg time / Q"   value={loading ? "—" : fmtSeconds(metrics?.avgTimeSec ?? 0)}           sub="today" accent="amber" loading={loading} />
           <StatCard icon={UserPlus}  label="New Today"      value={loading ? "—" : signups?.newSignupsToday ?? 0}                  sub={`${signups?.newSignupsThisWeek ?? 0} this week`} accent="indigo" loading={loading} />
@@ -1013,7 +1036,7 @@ export default function DashboardPage() {
         {/* ── Row 3: Daily Active Users (30d) + Signups (30d) ── */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="bg-white dark:bg-[#1b1e22] rounded-[16px] border border-[#ecebe8] dark:border-white/10 p-5 shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
-            <SectionHeader title="Daily Active Users — 30 days" icon={Activity} sub="Union of user_activity + attempts + sessions" />
+            <SectionHeader title="Daily Active Users — 30 days" icon={Activity} sub="All features: practice, custom & mock tests, compete & daily practice" />
             <SparkBar data={engagement?.dauTimeseries ?? []} valueKey="dau" loading={loading} color="emerald" />
             <div className="flex justify-between mt-2">
               <span className="text-[10px] text-slate-400">{engagement?.dauTimeseries?.[0]?.label ?? ""}</span>
@@ -1031,18 +1054,118 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        {/* ── Row 4: All Chapters Solved Today + Streak Stats ── */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        {/* ── Row 4: Questions Solved Today — By Feature & By Chapter ── */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
 
-          {/* All chapters today — scrollable with question counts across chapters */}
-          <div className="md:col-span-2 bg-white dark:bg-[#1b1e22] rounded-[16px] border border-[#ecebe8] dark:border-white/10 shadow-[0_1px_3px_rgba(0,0,0,0.04)] overflow-hidden">
-            <div className="px-5 pt-5 pb-3 border-b border-[#ecebe8] dark:border-white/10 flex items-center justify-between">
+          {/* Questions Solved Today — Feature Breakdown */}
+          <div className="bg-white dark:bg-[#1b1e22] rounded-[16px] border border-[#ecebe8] dark:border-white/10 shadow-[0_1px_3px_rgba(0,0,0,0.04)] overflow-hidden flex flex-col">
+            <div className="px-5 pt-5 pb-3 border-b border-[#ecebe8] dark:border-white/10 flex items-center justify-between gap-2">
+              <SectionHeader
+                title="Questions Solved Today — By Feature"
+                icon={BarChart2}
+                sub="Breakdown across Custom Tests, Mock Tests, Compete, Daily Practice & Practice"
+              />
+              <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-sky-950/70 dark:text-sky-300 dark:border-sky-800/40 shrink-0 tabular-nums">
+                {metrics?.totalQuestionsToday ?? 0} total
+              </span>
+            </div>
+
+            {loading ? (
+              <div className="p-5 space-y-2.5">
+                {Array.from({ length: 7 }).map((_, i) => (
+                  <div key={i} className="shimmer h-9 rounded-lg" />
+                ))}
+              </div>
+            ) : (metrics?.featureBreakdown ?? []).length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-12 text-slate-400">
+                <BarChart2 size={28} strokeWidth={1.4} />
+                <p className="mt-2 text-sm font-medium">No feature breakdown yet today</p>
+              </div>
+            ) : (
+              <div className="p-5 space-y-3.5 flex-1">
+                {metrics?.featureBreakdown?.[0] && metrics.featureBreakdown[0].count > 0 && (
+                  <div className="rounded-xl bg-emerald-50/80 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/40 px-3.5 py-2.5 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <TrendingUp size={14} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <span className="text-xs font-semibold text-emerald-900 dark:text-emerald-200 truncate">
+                        Most solved today: <strong>{metrics.featureBreakdown[0].label}</strong>
+                      </span>
+                    </div>
+                    <span className="text-xs font-bold text-emerald-700 dark:text-emerald-300 shrink-0 tabular-nums">
+                      {metrics.featureBreakdown[0].count} Qs ({metrics.featureBreakdown[0].pct}%)
+                    </span>
+                  </div>
+                )}
+
+                {(() => {
+                  const featureColorMap: Record<string, string> = {
+                    custom_test: "bg-violet-500",
+                    mock_test: "bg-amber-500",
+                    compete: "bg-rose-500",
+                    daily_practice: "bg-emerald-500",
+                    question_viewer: "bg-indigo-500",
+                    practice: "bg-sky-500",
+                    similar: "bg-teal-500",
+                  };
+                  const maxCount = Math.max(...(metrics?.featureBreakdown ?? []).map((f) => f.count), 1);
+
+                  return (metrics?.featureBreakdown ?? []).map((f, idx) => {
+                    const barW = f.count > 0 ? Math.max(Math.round((f.count / maxCount) * 100), 3) : 0;
+                    const barColor = featureColorMap[f.feature] ?? "bg-slate-500";
+                    return (
+                      <div key={f.feature}>
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${barColor}`} />
+                            <span className="text-sm font-bold text-[#0f172a] dark:text-[#ffffff] truncate">
+                              {f.label}
+                            </span>
+                            {idx === 0 && f.count > 0 && (
+                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-300 shrink-0">
+                                #1 Today
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0 text-xs tabular-nums">
+                            {f.accuracyRate !== null && f.count > 0 && (
+                              <span className="text-[11px] font-medium text-[#64748b] dark:text-[#94a3b8] hidden sm:inline">
+                                {f.accuracyRate}% acc
+                              </span>
+                            )}
+                            <span className="text-[11px] text-[#64748b] dark:text-[#94a3b8]">
+                              {f.uniqueUsers} {f.uniqueUsers === 1 ? "user" : "users"}
+                            </span>
+                            <span className="font-bold text-[#0f172a] dark:text-[#ffffff]">
+                              {f.count} Qs
+                            </span>
+                            <span className="text-[11px] font-semibold text-[#475569] dark:text-[#cbd5e1] w-9 text-right">
+                              {f.pct}%
+                            </span>
+                          </div>
+                        </div>
+                        <div className="h-2 bg-[#f1f1ef] dark:bg-white/10 rounded-full overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all duration-500 ${barColor}`}
+                            style={{ width: `${barW}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  });
+                })()}
+              </div>
+            )}
+          </div>
+
+          {/* All chapters today — scrollable with question counts across ALL features */}
+          <div className="bg-white dark:bg-[#1b1e22] rounded-[16px] border border-[#ecebe8] dark:border-white/10 shadow-[0_1px_3px_rgba(0,0,0,0.04)] overflow-hidden">
+            <div className="px-5 pt-5 pb-3 border-b border-[#ecebe8] dark:border-white/10 flex items-center justify-between gap-2">
               <SectionHeader
                 title="All Chapters Solved Today"
                 icon={BookOpen}
-                sub={`${metrics?.topChapters?.length ?? 0} chapters active · questions attempted across chapters today`}
+                sub={`${metrics?.topChapters?.length ?? 0} chapters active · across all platform features`}
               />
-              <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+              <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/70 dark:text-emerald-300 dark:border-emerald-800/40 shrink-0 tabular-nums">
                 {metrics?.totalQuestionsToday ?? 0} Qs today
               </span>
             </div>
@@ -1083,54 +1206,66 @@ export default function DashboardPage() {
                           style={{ width: `${pct}%` }}
                         />
                       </div>
+                      {ch.byFeature && ch.byFeature.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 mt-1.5">
+                          {ch.byFeature.map((bf) => (
+                            <span
+                              key={bf.feature}
+                              className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[#f8f8f7] dark:bg-white/[0.06] text-[#475569] dark:text-[#cbd5e1] border border-[#ecebe8] dark:border-white/10 tabular-nums"
+                            >
+                              {bf.label}: {bf.count}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   );
                 })}
               </div>
             )}
           </div>
+        </div>
 
-          {/* Streak stats */}
-          <div className="bg-white dark:bg-[#1b1e22] rounded-[16px] border border-[#ecebe8] dark:border-white/10 p-5 shadow-[0_1px_3px_rgba(0,0,0,0.04)] flex flex-col justify-between">
-            <div>
-              <SectionHeader title="Streak Stats" icon={Flame} sub="Habitual daily problem solving" />
-              {loading ? (
-                <div className="space-y-3 mt-3">
-                  {Array.from({ length: 3 }).map((_, i) => <div key={i} className="shimmer h-16 rounded-xl" />)}
-                </div>
-              ) : (
-                <div className="space-y-3 mt-3">
-                  <div className="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/40 p-4">
-                    <div className="flex items-center gap-1.5 mb-1">
-                      <Flame size={13} className="text-amber-600 dark:text-amber-400" />
-                      <span className="text-xs font-bold text-amber-800 dark:text-amber-300 uppercase tracking-wide">Avg current streak</span>
-                    </div>
-                    <p className="text-3xl font-bold text-amber-700 dark:text-amber-400 leading-none">
-                      {metrics?.avgStreak ?? 0}<span className="text-base font-medium ml-1">days</span>
-                    </p>
-                  </div>
-                  <div className="rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/40 p-4">
-                    <div className="flex items-center gap-1.5 mb-1">
-                      <Award size={13} className="text-sky-600 dark:text-sky-400" />
-                      <span className="text-xs font-bold text-sky-800 dark:text-sky-300 uppercase tracking-wide">All-time record</span>
-                    </div>
-                    <p className="text-3xl font-bold text-sky-700 dark:text-sky-400 leading-none">
-                      {metrics?.maxStreak ?? 0}<span className="text-base font-medium ml-1">days</span>
-                    </p>
-                  </div>
-                  <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/40 p-4">
-                    <div className="flex items-center gap-1.5 mb-1">
-                      <ArrowUpRight size={13} className="text-emerald-600 dark:text-emerald-400" />
-                      <span className="text-xs font-bold text-emerald-800 dark:text-emerald-300 uppercase tracking-wide">New signups this week</span>
-                    </div>
-                    <p className="text-3xl font-bold text-emerald-700 dark:text-emerald-400 leading-none">
-                      {signups?.newSignupsThisWeek ?? 0}
-                    </p>
-                  </div>
-                </div>
-              )}
-            </div>
+        {/* ── Streak Stats Strip ── */}
+        <div className="bg-white dark:bg-[#1b1e22] rounded-[16px] border border-[#ecebe8] dark:border-white/10 p-5 shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-3">
+            <SectionHeader title="Streak Stats" icon={Flame} sub="Habitual daily problem solving" />
           </div>
+          {loading ? (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {Array.from({ length: 3 }).map((_, i) => <div key={i} className="shimmer h-16 rounded-xl" />)}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/40 p-4">
+                <div className="flex items-center gap-1.5 mb-1">
+                  <Flame size={13} className="text-amber-600 dark:text-amber-400" />
+                  <span className="text-xs font-bold text-amber-800 dark:text-amber-300 uppercase tracking-wide">Avg current streak</span>
+                </div>
+                <p className="text-3xl font-bold text-amber-700 dark:text-amber-400 leading-none">
+                  {metrics?.avgStreak ?? 0}<span className="text-base font-medium ml-1">days</span>
+                </p>
+              </div>
+              <div className="rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/40 p-4">
+                <div className="flex items-center gap-1.5 mb-1">
+                  <Award size={13} className="text-sky-600 dark:text-sky-400" />
+                  <span className="text-xs font-bold text-sky-800 dark:text-sky-300 uppercase tracking-wide">All-time record</span>
+                </div>
+                <p className="text-3xl font-bold text-sky-700 dark:text-sky-400 leading-none">
+                  {metrics?.maxStreak ?? 0}<span className="text-base font-medium ml-1">days</span>
+                </p>
+              </div>
+              <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/40 p-4">
+                <div className="flex items-center gap-1.5 mb-1">
+                  <ArrowUpRight size={13} className="text-emerald-600 dark:text-emerald-400" />
+                  <span className="text-xs font-bold text-emerald-800 dark:text-emerald-300 uppercase tracking-wide">New signups this week</span>
+                </div>
+                <p className="text-3xl font-bold text-emerald-700 dark:text-emerald-400 leading-none">
+                  {signups?.newSignupsThisWeek ?? 0}
+                </p>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* ── Row 5: Never Returned / Churn Analysis (Items 1 & 2) ── */}
@@ -1924,7 +2059,7 @@ export default function DashboardPage() {
                 const matches = u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q) || (u.phone ?? "").toLowerCase().includes(q) || u.userId.toLowerCase().includes(q);
                 if (!matches) return false;
               }
-              if (userFilter === "active") return u.totalAttempts > 0;
+              if (userFilter === "active") return Boolean(u.isActive) || u.totalAttempts > 0;
               if (userFilter === "paid") return u.isPaid;
               if (userFilter === "free") return !u.isPaid;
               if (userFilter === "new") return u.isNew;
@@ -1983,14 +2118,9 @@ export default function DashboardPage() {
                               <Sparkles size={10} />
                               ₹{u.currentPrice} (Custom · {u.saleHoursLeft}h left)
                             </span>
-                          ) : u.saleType === "welcome" ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] font-bold text-[10px] bg-[#e3f1ff] text-[#2a6fb5] dark:bg-sky-950/70 dark:text-sky-300">
-                              <Clock size={10} />
-                              ₹399 (60% OFF · {u.saleHoursLeft}h left)
-                            </span>
                           ) : (
                             <span className="inline-flex items-center px-2 py-0.5 rounded-[6px] font-medium text-[10px] bg-[#f1f1ef] text-[#55514e] dark:bg-white/10 dark:text-[#b6bbc5]">
-                              ₹999 (Standard Base)
+                              ₹399 (Standard Base)
                             </span>
                           )}
                         </div>
@@ -2072,22 +2202,12 @@ export default function DashboardPage() {
                                   ⚡ {u.saleHoursLeft}h left
                                 </span>
                               </div>
-                            ) : u.saleType === "welcome" ? (
-                              <div className="flex flex-col gap-0.5">
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] font-bold text-[10px] bg-[#e3f1ff] text-[#2a6fb5] dark:bg-sky-950/70 dark:text-sky-300 w-fit">
-                                  <Clock size={10} />
-                                  ₹399 (60% OFF)
-                                </span>
-                                <span className="text-[10px] text-[#2a6fb5] dark:text-sky-400 font-medium">
-                                  ⏱️ {u.saleHoursLeft}h left
-                                </span>
-                              </div>
                             ) : (
                               <div className="flex flex-col gap-0.5">
                                 <span className="inline-flex items-center px-2 py-0.5 rounded-[6px] font-medium text-[10px] bg-[#f1f1ef] text-[#55514e] dark:bg-white/10 dark:text-[#b6bbc5] w-fit">
-                                  ₹999 (Standard Base)
+                                  ₹399 (Standard Base)
                                 </span>
-                                <span className="text-[10px] text-[#736d68] dark:text-[#868c97]">Sale expired</span>
+                                <span className="text-[10px] text-[#736d68] dark:text-[#868c97]">Standard yearly price</span>
                               </div>
                             )}
                           </td>

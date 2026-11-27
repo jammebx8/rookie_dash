@@ -53,14 +53,12 @@ export async function GET() {
     // Map of user signup dates and pricing from auth.users
     const userSignupMap = new Map<string, string>();
     const userSaleMap = new Map<string, { currentPrice: number; saleType: "custom" | "welcome" | "none"; saleHoursLeft: number; saleExpiresAt: string | null }>();
-    const FORTY_EIGHT_HOURS_MS = 48 * 3600 * 1000;
     const nowTime = Date.now();
 
     authUsers.forEach((u) => {
       userSignupMap.set(u.id, u.created_at);
       const appMeta = (u.app_metadata ?? {}) as Record<string, any>;
-      const signupAgeMs = nowTime - new Date(u.created_at).getTime();
-      let currentPrice = 999;
+      let currentPrice = 399;
       let saleType: "custom" | "welcome" | "none" = "none";
       let saleExpiresAt: string | null = null;
       let saleRemainingMs = 0;
@@ -77,13 +75,6 @@ export async function GET() {
         saleType = "custom";
         saleExpiresAt = customSale.expires_at;
         saleRemainingMs = Math.max(0, new Date(customSale.expires_at).getTime() - nowTime);
-        saleHoursLeft = Number((saleRemainingMs / (3600 * 1000)).toFixed(1));
-      } else if (signupAgeMs < FORTY_EIGHT_HOURS_MS) {
-        currentPrice = 399;
-        saleType = "welcome";
-        const welcomeEndMs = new Date(u.created_at).getTime() + FORTY_EIGHT_HOURS_MS;
-        saleExpiresAt = new Date(welcomeEndMs).toISOString();
-        saleRemainingMs = Math.max(0, welcomeEndMs - nowTime);
         saleHoursLeft = Number((saleRemainingMs / (3600 * 1000)).toFixed(1));
       }
 
@@ -357,7 +348,7 @@ export async function GET() {
         planId: [...v.plans].join(", ") || "rookie_pass_yearly",
         lastCheckoutAt: v.lastCheckoutAt,
         lastAmount: v.lastAmount,
-        currentPrice: sale?.currentPrice ?? 999,
+        currentPrice: sale?.currentPrice ?? 399,
         saleType: sale?.saleType ?? "none",
         saleHoursLeft: sale?.saleHoursLeft ?? 0,
         saleExpiresAt: sale?.saleExpiresAt ?? null,
@@ -379,7 +370,7 @@ export async function GET() {
         planId: [...v.plans].join(", ") || "rookie_pass_yearly",
         lastCheckoutAt: v.lastCheckoutAt,
         lastAmount: v.lastAmount,
-        currentPrice: sale?.currentPrice ?? 999,
+        currentPrice: sale?.currentPrice ?? 399,
         saleType: sale?.saleType ?? "none",
         saleHoursLeft: sale?.saleHoursLeft ?? 0,
         saleExpiresAt: sale?.saleExpiresAt ?? null,

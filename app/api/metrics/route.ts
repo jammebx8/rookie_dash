@@ -1,25 +1,12 @@
 import { createServerSupabaseClient } from "@/lib/supabase";
 import { getUserProfiles } from "@/lib/getUserProfiles";
+import {
+  computeTodaySolvedData,
+  fetchPaginatedSince,
+  fetchUnifiedActiveEvents,
+} from "@/lib/activity";
 
 export const dynamic = "force-dynamic";
-
-async function fetchAllAttempts(sb: ReturnType<typeof createServerSupabaseClient>) {
-  const PAGE_SIZE = 1000;
-  let allAttempts: { id: number; student_id: string; created_at: string; correct: boolean; time_taken_sec: number }[] = [];
-  let from = 0;
-  while (true) {
-    const { data, error } = await sb
-      .from("attempts")
-      .select("id, student_id, created_at, correct, time_taken_sec")
-      .order("created_at", { ascending: false })
-      .range(from, from + PAGE_SIZE - 1);
-    if (error || !data || data.length === 0) break;
-    allAttempts = allAttempts.concat(data as any);
-    if (data.length < PAGE_SIZE) break;
-    from += PAGE_SIZE;
-  }
-  return allAttempts;
-}
 
 export async function GET() {
   try {
@@ -35,32 +22,34 @@ export async function GET() {
 
     // ── Run Supabase table queries in parallel ────────────────────────────────
     const [
-      activityTodayRes,
-      weeklyActivityRes,
+      todaySolved,
+      weeklyUnified,
+      allAttemptsRes,
       allActivityRes,
       ordersRes,
       entitlementsRes,
-      allAttempts,
       streakStatsRes,
       recentSessionsRes,
     ] = await Promise.all([
-      sb
-        .from("user_activity")
-        .select("user_id, chapter_title, subject_name, time_spent_seconds, is_correct, answered_at")
-        .gte("answered_at", todayISO)
-        .limit(10000),
+      computeTodaySolvedData(sb, todayISO),
+      fetchUnifiedActiveEvents(sb, sevenDaysISO),
 
-      sb
-        .from("user_activity")
-        .select("answered_at, user_id")
-        .gte("answered_at", sevenDaysISO)
-        .limit(20000),
+      fetchPaginatedSince<{
+        id: number;
+        student_id: string;
+        created_at: string;
+        correct: boolean;
+        time_taken_sec: number;
+      }>(sb, "attempts", "id, student_id, created_at, correct, time_taken_sec", "created_at", undefined, 50000),
 
-      sb
-        .from("user_activity")
-        .select("user_id, answered_at")
-        .not("user_id", "is", null)
-        .limit(50000),
+      fetchPaginatedSince<{ user_id: string | null; answered_at: string }>(
+        sb,
+        "user_activity",
+        "user_id, answered_at",
+        "answered_at",
+        undefined,
+        50000
+      ),
 
       sb
         .from("orders")
@@ -73,8 +62,6 @@ export async function GET() {
         .select("user_id, access_until")
         .limit(5000),
 
-      fetchAllAttempts(sb),
-
       sb.from("user_streaks").select("current_streak, longest_streak"),
 
       sb
@@ -84,24 +71,24 @@ export async function GET() {
         .limit(20),
     ]);
 
+    const allAttempts = allAttemptsRes.data;
+    const allActRows = allActivityRes.data;
+
     // ── Per-query error surface ───────────────────────────────────────────────
-    const queryErrors: Record<string, string> = {};
-    if (activityTodayRes.error)  queryErrors.activityToday  = activityTodayRes.error.message;
-    if (weeklyActivityRes.error) queryErrors.weeklyActivity = weeklyActivityRes.error.message;
+    const queryErrors: Record<string, string> = {
+      ...todaySolved.errors,
+      ...weeklyUnified.errors,
+    };
+    if (allAttemptsRes.error)    queryErrors.allAttempts    = allAttemptsRes.error;
+    if (allActivityRes.error)    queryErrors.allActivity    = allActivityRes.error;
     if (streakStatsRes.error)    queryErrors.streakStats    = streakStatsRes.error.message;
     if (recentSessionsRes.error) queryErrors.recentSessions = recentSessionsRes.error.message;
     if (ordersRes.error)         queryErrors.orders         = ordersRes.error.message;
 
-    const activityRows = activityTodayRes.data  ?? [];
-    const weeklyRows   = weeklyActivityRes.data ?? [];
-    const allActRows   = allActivityRes.data    ?? [];
     const orderRows    = ordersRes.data         ?? [];
     const entRows      = entitlementsRes.data   ?? [];
     const streakRows   = streakStatsRes.data    ?? [];
     const recentRows   = recentSessionsRes.data ?? [];
-
-    // Filter today's attempts from append-only table
-    const attemptsToday = allAttempts.filter((a) => a.created_at >= todayISO);
 
     // ── Paid users set ────────────────────────────────────────────────────────
     const nowIso = new Date().toISOString();
@@ -113,68 +100,31 @@ export async function GET() {
       if (o.status === "paid") paidUserIds.add(o.user_id as string);
     });
 
-    // ── 1. Active students today (attempts + user_activity union) ─────────────
-    const activeStudentIds = new Set([
-      ...attemptsToday.map((a) => a.student_id).filter(Boolean),
-      ...activityRows.map((r) => r.user_id as string | null).filter(Boolean),
-    ]);
+    // ── 1. Active students today (union across ALL platform features) ─────────
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const activeStudentIds = new Set<string>(todaySolved.activeStudentIdsToday);
+    for (const ev of weeklyUnified.events) {
+      if (ev.day === todayStr || ev.ts >= todayISO) {
+        activeStudentIds.add(ev.uid);
+      }
+    }
     const activeStudentsToday = activeStudentIds.size;
 
-    // ── 2. Total questions solved today ───────────────────────────────────────
-    // attempts is append-only log; user_activity is distinct chapter questions
-    const totalQuestionsToday = Math.max(attemptsToday.length, activityRows.length);
+    // ── 2. Total questions solved today & breakdowns ──────────────────────────
+    const {
+      totalQuestionsToday,
+      featureBreakdown,
+      topChapters,
+      avgTimeSec,
+      accuracyRate,
+    } = todaySolved;
 
-    // ── 3. Avg time per question ──────────────────────────────────────────────
-    const attemptTimes = attemptsToday
-      .map((a) => a.time_taken_sec)
-      .filter((t): t is number => typeof t === "number" && t > 0);
-    const uaTimes = activityRows
-      .map((r) => r.time_spent_seconds as number | null)
-      .filter((t): t is number => typeof t === "number" && t > 0);
-    const timeSamples = attemptTimes.length > 0 ? attemptTimes : uaTimes;
-    const avgTimeSec =
-      timeSamples.length > 0
-        ? Math.round(timeSamples.reduce((a, b) => a + b, 0) / timeSamples.length)
-        : 0;
-
-    // ── 4. Accuracy rate today ────────────────────────────────────────────────
-    let accuracyRate = 0;
-    if (attemptsToday.length > 0) {
-      const correctAttempts = attemptsToday.filter((a) => a.correct).length;
-      accuracyRate = Math.round((correctAttempts / attemptsToday.length) * 100);
-    } else if (activityRows.length > 0) {
-      const correctUa = activityRows.filter((r) => r.is_correct === true).length;
-      accuracyRate = Math.round((correctUa / activityRows.length) * 100);
-    }
-
-    // ── 5. Top chapters today ─────────────────────────────────────────────────
-    const chapterMap: Record<string, { count: number; subject: string }> = {};
-    activityRows.forEach((r) => {
-      const key = r.chapter_title as string;
-      if (!chapterMap[key]) {
-        chapterMap[key] = { count: 0, subject: (r.subject_name as string) ?? "General" };
-      }
-      chapterMap[key].count++;
-    });
-    const topChapters = Object.entries(chapterMap)
-      .map(([title, { count, subject }]) => ({ title, count, subject }))
-      .sort((a, b) => b.count - a.count);
-
-    // ── 6. 7-day sparkline ────────────────────────────────────────────────────
+    // ── 3. 7-day sparkline (unified across all features) ──────────────────────
     const dayBuckets: Record<string, Set<string>> = {};
-    // Union weekly rows from activity + attempts
-    weeklyRows.forEach((r) => {
-      const day = (r.answered_at as string).slice(0, 10);
-      if (!dayBuckets[day]) dayBuckets[day] = new Set();
-      if (r.user_id) dayBuckets[day].add(r.user_id as string);
-    });
-    allAttempts
-      .filter((a) => a.created_at >= sevenDaysISO)
-      .forEach((a) => {
-        const day = a.created_at.slice(0, 10);
-        if (!dayBuckets[day]) dayBuckets[day] = new Set();
-        if (a.student_id) dayBuckets[day].add(a.student_id);
-      });
+    for (const ev of weeklyUnified.events) {
+      if (!dayBuckets[ev.day]) dayBuckets[ev.day] = new Set();
+      dayBuckets[ev.day].add(ev.uid);
+    }
 
     const weeklyActivity = Array.from({ length: 7 }, (_, i) => {
       const d   = new Date(Date.now() - (6 - i) * 86400000);
@@ -186,8 +136,7 @@ export async function GET() {
       };
     });
 
-    // ── 7. Retention (yesterday -> today) ─────────────────────────────────────
-    const todayStr     = new Date().toISOString().slice(0, 10);
+    // ── 4. Retention (yesterday -> today) ─────────────────────────────────────
     const yesterdayStr = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
     const todaySet = dayBuckets[todayStr] ?? new Set();
     const yesterdaySet = dayBuckets[yesterdayStr] ?? new Set();
@@ -197,7 +146,7 @@ export async function GET() {
         ? Math.round((retainedCount / yesterdaySet.size) * 100)
         : 0;
 
-    // ── 8. Streak stats ───────────────────────────────────────────────────────
+    // ── 5. Streak stats ───────────────────────────────────────────────────────
     const avgStreak =
       streakRows.length > 0
         ? Math.round(
@@ -210,7 +159,7 @@ export async function GET() {
         ? Math.max(...streakRows.map((r) => (r.longest_streak as number) ?? 0))
         : 0;
 
-    // ── Item 3: Multiple Checkout Openers Analysis ────────────────────────────
+    // ── 6. Multiple Checkout Openers Analysis ─────────────────────────────────
     const userOrderMap = new Map<string, {
       count: number;
       paid: boolean;
@@ -245,16 +194,13 @@ export async function GET() {
 
     const totalCheckoutOpeners = userOrderMap.size;
     const multiCheckoutEntries = [...userOrderMap.entries()].filter(([_, v]) => v.count > 1);
-
-    // SORT BY MOST RECENT FIRST!
     multiCheckoutEntries.sort((a, b) => b[1].lastCheckoutAt.localeCompare(a[1].lastCheckoutAt));
 
-    const multiCheckoutConverted = multiCheckoutEntries.filter(([_, v]) => v.paid || paidUserIds.has(_)).length;
+    const multiCheckoutConverted = multiCheckoutEntries.filter(([uid, v]) => v.paid || paidUserIds.has(uid)).length;
     const multiCheckoutAbandoned = multiCheckoutEntries.length - multiCheckoutConverted;
 
-    // ── Item 5: Daily Limit Exceeded Analysis (> 3 questions/day) ─────────────
-    // Querying against public.attempts (append-only) dynamically across all dates
-    const userDayActivity = new Map<string, Map<string, number>>(); // uid -> day -> count
+    // ── 7. Daily Limit Exceeded Analysis (> 3 questions/day) ──────────────────
+    const userDayActivity = new Map<string, Map<string, number>>();
 
     allAttempts.forEach((a) => {
       const uid = a.student_id;
@@ -265,10 +211,9 @@ export async function GET() {
       dayMap.set(day, (dayMap.get(day) ?? 0) + 1);
     });
 
-    // Also include user_activity rows if any were not recorded in attempts
     allActRows.forEach((r) => {
       const uid = r.user_id as string;
-      if (!uid) return;
+      if (!uid || !r.answered_at) return;
       const day = (r.answered_at as string).slice(0, 10);
       if (!userDayActivity.has(uid)) userDayActivity.set(uid, new Map());
       const dayMap = userDayActivity.get(uid)!;
@@ -326,10 +271,9 @@ export async function GET() {
       }
     });
 
-    // SORT BY MOST RECENT FIRST!
     exceededUsersList.sort((a, b) => b.lastExceededDate.localeCompare(a.lastExceededDate) || b.maxInSingleDay - a.maxInSingleDay);
 
-    // ── Fetch profiles for recent sessions + multi-checkout + top limit exceeded ─
+    // ── Fetch profiles ────────────────────────────────────────────────────────
     const recentUserIds = recentRows.map((r) => r.user_id as string).filter(Boolean);
     const multiCheckoutUids = multiCheckoutEntries.slice(0, 50).map(([uid]) => uid);
     const exceededUids = exceededUsersList.slice(0, 50).map((u) => u.userId);
@@ -337,7 +281,7 @@ export async function GET() {
     const allProfileUids = [...new Set([...recentUserIds, ...multiCheckoutUids, ...exceededUids])];
     const profileMap = await getUserProfiles(allProfileUids);
 
-    // ── 9. Recent users — enriched with auth profile ──────────────────────────
+    // ── 8. Recent users — enriched with auth profile ──────────────────────────
     const recentUsers = recentRows.map((r) => {
       const uid     = r.user_id as string;
       const profile = profileMap.get(uid);
@@ -352,7 +296,6 @@ export async function GET() {
       };
     });
 
-    // Enriched Multi Checkout Users List (Most Recent First)
     const multipleCheckoutUsers = {
       totalOpeners: totalCheckoutOpeners,
       multiOpenersCount: multiCheckoutEntries.length,
@@ -377,7 +320,6 @@ export async function GET() {
       }),
     };
 
-    // Enriched Limit Exceeded Users List (Most Recent First)
     const limitExceededUsers = {
       totalSolvers: userDayActivity.size,
       exceededCount: exceededUsersList.length,
@@ -397,6 +339,7 @@ export async function GET() {
     return Response.json({
       activeStudentsToday,
       totalQuestionsToday,
+      featureBreakdown,
       avgTimeSec,
       accuracyRate,
       retention,
@@ -409,8 +352,7 @@ export async function GET() {
       limitExceededUsers,
       _debug: {
         attemptsTotal:       allAttempts.length,
-        attemptsToday:       attemptsToday.length,
-        activityRowsToday:   activityRows.length,
+        ...todaySolved.counts,
         errors:              queryErrors,
       },
     });
