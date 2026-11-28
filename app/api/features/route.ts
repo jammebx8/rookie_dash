@@ -15,7 +15,7 @@
  */
 import { NextRequest } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase";
-import { fetchPaginatedSince } from "@/lib/activity";
+import { fetchPaginatedSince, fetchUnifiedActiveEvents } from "@/lib/activity";
 
 export const dynamic = "force-dynamic";
 
@@ -125,7 +125,7 @@ async function fetchAllAnalyticsEvents(
   const firstRes = await sb
     .from("analytics_events")
     .select(
-      "student_id, session_id, event_name, feature, subject, chapter, duration_ms, ts, question_id",
+      "student_id, session_id, event_name, feature, subject, chapter, duration_ms, ts, question_id, metadata",
       { count: "exact" }
     )
     .gte("ts", iso30)
@@ -148,7 +148,7 @@ async function fetchAllAnalyticsEvents(
       promises.push(
         sb
           .from("analytics_events")
-          .select("student_id, session_id, event_name, feature, subject, chapter, duration_ms, ts, question_id")
+          .select("student_id, session_id, event_name, feature, subject, chapter, duration_ms, ts, question_id, metadata")
           .gte("ts", iso30)
           .order("ts", { ascending: false })
           .range(from, from + PAGE_SIZE - 1)
@@ -177,33 +177,38 @@ export async function GET(req: NextRequest) {
     const iso30 = thirtyDaysAgo.toISOString();
 
     // ── Fetch paid users for segmentation + all events in parallel ──────────
-    const [rawAllEvents, solutionRes, testRes, entRes, ordersRes, testAttemptsRes, testAnswersRes] = await Promise.all([
+    const [rawAllEvents, solutionRes, testRes, entRes, ordersRes, testAttemptsRes, testAnswersRes, unifiedRes] = await Promise.all([
       fetchAllAnalyticsEvents(sb, iso30),
 
-      sb
-        .from("analytics_events")
-        .select("student_id, feature, duration_ms")
-        .eq("event_name", "solution_read")
-        .not("duration_ms", "is", null)
-        .order("ts", { ascending: false })
-        .limit(10_000),
+      fetchPaginatedSince<{ student_id: string | null; feature: string | null; duration_ms: number | null }>(
+        sb,
+        "analytics_events",
+        "student_id, feature, duration_ms",
+        "ts",
+        undefined,
+        20_000,
+        (q) => q.eq("event_name", "solution_read").not("duration_ms", "is", null)
+      ),
 
-      sb
-        .from("analytics_events")
-        .select("student_id, event_name, test_id")
-        .in("event_name", ["test_created", "test_started", "test_completed", "test_abandoned"])
-        .order("ts", { ascending: false })
-        .limit(10_000),
+      fetchPaginatedSince<{ student_id: string | null; event_name: string; test_id: string | null }>(
+        sb,
+        "analytics_events",
+        "student_id, event_name, test_id",
+        "ts",
+        undefined,
+        20_000,
+        (q) => q.in("event_name", ["test_created", "test_started", "test_completed", "test_abandoned"])
+      ),
 
-      sb.from("entitlements").select("user_id, access_until"),
-      sb.from("orders").select("user_id, status"),
+      sb.from("entitlements").select("user_id, access_until").limit(10_000),
+      sb.from("orders").select("user_id, status").limit(10_000),
       fetchPaginatedSince<{ id: string; user_id: string | null; config: Record<string, unknown> | null }>(
         sb,
         "test_attempts",
         "id, user_id, config",
         "created_at",
         undefined,
-        10_000
+        50_000
       ),
       fetchPaginatedSince<{ attempt_id: string; q_status: string; updated_at: string }>(
         sb,
@@ -211,8 +216,10 @@ export async function GET(req: NextRequest) {
         "attempt_id, q_status, updated_at",
         "updated_at",
         iso30,
-        50_000
+        50_000,
+        (q) => q.in("q_status", ["answered", "marked_answered"])
       ),
+      fetchUnifiedActiveEvents(sb, iso30),
     ]);
 
     const nowIso = new Date().toISOString();
@@ -395,12 +402,17 @@ export async function GET(req: NextRequest) {
       const sid  = (e.student_id as string | null);
       const sess = (e.session_id as string | null);
       const evt  = (e.event_name as string | null);
+      const feat = (e.feature as string | null);
+      const meta = (e.metadata as Record<string, unknown> | null) ?? {};
       if (!sid || !sess) continue;
       const key = `${sid}::${sess}`;
 
-      if (evt === "question_answered") {
+      if (evt === "question_answered" || evt === "compete_question_answered") {
         if (!sessionMap.has(key)) sessionMap.set(key, { answered: 0, correct: 0, student: sid });
         sessionMap.get(key)!.answered++;
+        if ((evt === "compete_question_answered" || feat === "compete" || feat === "similar") && meta.correct === true) {
+          sessionMap.get(key)!.correct++;
+        }
       }
       if (evt === "question_correct") {
         if (!sessionMap.has(key)) sessionMap.set(key, { answered: 0, correct: 0, student: sid });
@@ -491,7 +503,7 @@ export async function GET(req: NextRequest) {
         if (evt === "solution_viewed") qvSolutionsViewed++;
       }
 
-      if (feat === "similar" && (evt === "similar_attempted" || evt === "question_answered")) {
+      if (feat === "similar" && evt === "question_answered") {
         similarAttemptedCount++;
       }
     }
@@ -570,15 +582,17 @@ export async function GET(req: NextRequest) {
       ? Math.round((competeRepeatPlayers / competeUniquePlayers) * 100)
       : 0;
 
-    // Platform baseline repeat rate across all users
+    // Platform baseline repeat rate across ALL 7 features (filtered by segment)
     const allUserDays = new Map<string, Set<string>>();
-    for (const e of allEvents) {
-      const sid = (e.student_id as string) ?? "";
-      const ts = (e.ts as string) ?? "";
-      if (sid && ts) {
-        if (!allUserDays.has(sid)) allUserDays.set(sid, new Set());
-        allUserDays.get(sid)!.add(ts.slice(0, 10));
-      }
+    for (const ev of unifiedRes.events) {
+      if (segment === "paid" && !paidUserIds.has(ev.uid)) continue;
+      if (segment === "free" && paidUserIds.has(ev.uid)) continue;
+      if (!allUserDays.has(ev.uid)) allUserDays.set(ev.uid, new Set());
+      allUserDays.get(ev.uid)!.add(ev.day);
+    }
+    for (const te of testRepeatEvents) {
+      if (!allUserDays.has(te.student_id)) allUserDays.set(te.student_id, new Set());
+      allUserDays.get(te.student_id)!.add(te.ts.slice(0, 10));
     }
     const allUniqueUsers = allUserDays.size;
     const allRepeatUsers = [...allUserDays.values()].filter(days => days.size > 1).length;

@@ -2,8 +2,8 @@ import { createServerSupabaseClient } from "@/lib/supabase";
 import { getUserProfiles } from "@/lib/getUserProfiles";
 import {
   computeTodaySolvedData,
-  fetchPaginatedSince,
-  fetchUnifiedActiveEvents,
+  FEATURE_META,
+  fetchPlatformActivitySnapshot,
 } from "@/lib/activity";
 
 export const dynamic = "force-dynamic";
@@ -19,37 +19,22 @@ export async function GET() {
     const sevenDaysAgo = new Date(Date.now() - 6 * 86400000);
     sevenDaysAgo.setHours(0, 0, 0, 0);
     const sevenDaysISO = sevenDaysAgo.toISOString();
+    const sevenDaysStr = sevenDaysISO.slice(0, 10);
 
     // ── Run Supabase table queries in parallel ────────────────────────────────
     const [
       todaySolved,
-      weeklyUnified,
-      allAttemptsRes,
-      allActivityRes,
+      allSnapshot,
       ordersRes,
       entitlementsRes,
       streakStatsRes,
-      recentSessionsRes,
     ] = await Promise.all([
       computeTodaySolvedData(sb, todayISO),
-      fetchUnifiedActiveEvents(sb, sevenDaysISO),
-
-      fetchPaginatedSince<{
-        id: number;
-        student_id: string;
-        created_at: string;
-        correct: boolean;
-        time_taken_sec: number;
-      }>(sb, "attempts", "id, student_id, created_at, correct, time_taken_sec", "created_at", undefined, 50000),
-
-      fetchPaginatedSince<{ user_id: string | null; answered_at: string }>(
-        sb,
-        "user_activity",
-        "user_id, answered_at",
-        "answered_at",
-        undefined,
-        50000
-      ),
+      fetchPlatformActivitySnapshot(sb, {
+        includeMetaLookup: false,
+        includeSessions: true,
+        includeAnalyticsAllActive: true,
+      }),
 
       sb
         .from("orders")
@@ -60,35 +45,22 @@ export async function GET() {
       sb
         .from("entitlements")
         .select("user_id, access_until")
-        .limit(5000),
+        .limit(10000),
 
       sb.from("user_streaks").select("current_streak, longest_streak"),
-
-      sb
-        .from("user_recent_session")
-        .select("user_id, chapter_title, subject_name, updated_at")
-        .order("updated_at", { ascending: false })
-        .limit(20),
     ]);
-
-    const allAttempts = allAttemptsRes.data;
-    const allActRows = allActivityRes.data;
 
     // ── Per-query error surface ───────────────────────────────────────────────
     const queryErrors: Record<string, string> = {
       ...todaySolved.errors,
-      ...weeklyUnified.errors,
+      ...allSnapshot.errors,
     };
-    if (allAttemptsRes.error)    queryErrors.allAttempts    = allAttemptsRes.error;
-    if (allActivityRes.error)    queryErrors.allActivity    = allActivityRes.error;
-    if (streakStatsRes.error)    queryErrors.streakStats    = streakStatsRes.error.message;
-    if (recentSessionsRes.error) queryErrors.recentSessions = recentSessionsRes.error.message;
-    if (ordersRes.error)         queryErrors.orders         = ordersRes.error.message;
+    if (streakStatsRes.error) queryErrors.streakStats = streakStatsRes.error.message;
+    if (ordersRes.error)      queryErrors.orders      = ordersRes.error.message;
 
-    const orderRows    = ordersRes.data         ?? [];
-    const entRows      = entitlementsRes.data   ?? [];
-    const streakRows   = streakStatsRes.data    ?? [];
-    const recentRows   = recentSessionsRes.data ?? [];
+    const orderRows  = ordersRes.data        ?? [];
+    const entRows    = entitlementsRes.data  ?? [];
+    const streakRows = streakStatsRes.data   ?? [];
 
     // ── Paid users set ────────────────────────────────────────────────────────
     const nowIso = new Date().toISOString();
@@ -103,7 +75,7 @@ export async function GET() {
     // ── 1. Active students today (union across ALL platform features) ─────────
     const todayStr = new Date().toISOString().slice(0, 10);
     const activeStudentIds = new Set<string>(todaySolved.activeStudentIdsToday);
-    for (const ev of weeklyUnified.events) {
+    for (const ev of allSnapshot.activeEvents) {
       if (ev.day === todayStr || ev.ts >= todayISO) {
         activeStudentIds.add(ev.uid);
       }
@@ -121,9 +93,19 @@ export async function GET() {
 
     // ── 3. 7-day sparkline (unified across all features) ──────────────────────
     const dayBuckets: Record<string, Set<string>> = {};
-    for (const ev of weeklyUnified.events) {
-      if (!dayBuckets[ev.day]) dayBuckets[ev.day] = new Set();
-      dayBuckets[ev.day].add(ev.uid);
+    for (const ev of allSnapshot.activeEvents) {
+      if (ev.day >= sevenDaysStr || ev.ts >= sevenDaysISO) {
+        if (!dayBuckets[ev.day]) dayBuckets[ev.day] = new Set();
+        dayBuckets[ev.day].add(ev.uid);
+      }
+    }
+    for (const ev of allSnapshot.solvedEvents) {
+      if (!ev.userId || !ev.ts) continue;
+      const day = ev.ts.slice(0, 10);
+      if (day >= sevenDaysStr || ev.ts >= sevenDaysISO) {
+        if (!dayBuckets[day]) dayBuckets[day] = new Set();
+        dayBuckets[day].add(ev.userId);
+      }
     }
 
     const weeklyActivity = Array.from({ length: 7 }, (_, i) => {
@@ -199,28 +181,18 @@ export async function GET() {
     const multiCheckoutConverted = multiCheckoutEntries.filter(([uid, v]) => v.paid || paidUserIds.has(uid)).length;
     const multiCheckoutAbandoned = multiCheckoutEntries.length - multiCheckoutConverted;
 
-    // ── 7. Daily Limit Exceeded Analysis (> 3 questions/day) ──────────────────
+    // ── 7. Daily Limit Exceeded Analysis (> 3 questions/day across ALL 7 features) ──
     const userDayActivity = new Map<string, Map<string, number>>();
 
-    allAttempts.forEach((a) => {
-      const uid = a.student_id;
-      if (!uid) return;
-      const day = a.created_at.slice(0, 10);
+    for (const ev of allSnapshot.solvedEvents) {
+      const uid = ev.userId;
+      const ts = ev.ts;
+      if (!uid || !ts) continue;
+      const day = ts.slice(0, 10);
       if (!userDayActivity.has(uid)) userDayActivity.set(uid, new Map());
       const dayMap = userDayActivity.get(uid)!;
       dayMap.set(day, (dayMap.get(day) ?? 0) + 1);
-    });
-
-    allActRows.forEach((r) => {
-      const uid = r.user_id as string;
-      if (!uid || !r.answered_at) return;
-      const day = (r.answered_at as string).slice(0, 10);
-      if (!userDayActivity.has(uid)) userDayActivity.set(uid, new Map());
-      const dayMap = userDayActivity.get(uid)!;
-      if (!dayMap.has(day)) {
-        dayMap.set(day, 1);
-      }
-    });
+    }
 
     interface ExceededUserEntry {
       userId: string;
@@ -273,26 +245,66 @@ export async function GET() {
 
     exceededUsersList.sort((a, b) => b.lastExceededDate.localeCompare(a.lastExceededDate) || b.maxInSingleDay - a.maxInSingleDay);
 
+    // ── 8. Recently Active Students across ALL 7 features ─────────────────────
+    const latestByUser = new Map<string, { chapter: string; subject: string; lastSeen: string }>();
+    const considerRecent = (uid: string | null | undefined, ts: string | null | undefined, subject: string, chapter: string) => {
+      if (!uid || !ts) return;
+      const existing = latestByUser.get(uid);
+      if (!existing || ts > existing.lastSeen) {
+        latestByUser.set(uid, { subject, chapter, lastSeen: ts });
+      }
+    };
+
+    for (const s of allSnapshot.recentSessions) {
+      considerRecent(
+        s.user_id,
+        s.updated_at,
+        s.subject_name ?? "Question Viewer",
+        s.chapter_title ?? "Practice"
+      );
+    }
+    for (const ev of allSnapshot.solvedEvents) {
+      const featLabel = FEATURE_META[ev.feature]?.label ?? ev.feature;
+      considerRecent(
+        ev.userId,
+        ev.ts,
+        ev.subject ?? featLabel,
+        ev.chapter ?? featLabel
+      );
+    }
+    for (const t of allSnapshot.testAttempts) {
+      const ts = t.submitted_at || t.started_at || t.created_at;
+      const isPyq = Boolean(t.config?.isPyq);
+      considerRecent(
+        t.user_id,
+        ts,
+        isPyq ? "Mock Tests (PYQ)" : "Custom Tests",
+        t.title ?? (isPyq ? "Mock Test" : "Custom Test")
+      );
+    }
+
+    const topRecentEntries = [...latestByUser.entries()]
+      .sort((a, b) => b[1].lastSeen.localeCompare(a[1].lastSeen))
+      .slice(0, 20);
+
     // ── Fetch profiles ────────────────────────────────────────────────────────
-    const recentUserIds = recentRows.map((r) => r.user_id as string).filter(Boolean);
+    const recentUserIds = topRecentEntries.map(([uid]) => uid);
     const multiCheckoutUids = multiCheckoutEntries.slice(0, 50).map(([uid]) => uid);
     const exceededUids = exceededUsersList.slice(0, 50).map((u) => u.userId);
 
     const allProfileUids = [...new Set([...recentUserIds, ...multiCheckoutUids, ...exceededUids])];
     const profileMap = await getUserProfiles(allProfileUids);
 
-    // ── 8. Recent users — enriched with auth profile ──────────────────────────
-    const recentUsers = recentRows.map((r) => {
-      const uid     = r.user_id as string;
+    const recentUsers = topRecentEntries.map(([uid, info]) => {
       const profile = profileMap.get(uid);
       return {
         userId:    uid,
         name:      profile?.name      ?? uid.slice(0, 8),
         email:     profile?.email     ?? "",
         avatarUrl: profile?.avatarUrl ?? "",
-        chapter:   r.chapter_title as string,
-        subject:   (r.subject_name as string) ?? "—",
-        lastSeen:  r.updated_at as string,
+        chapter:   info.chapter,
+        subject:   info.subject,
+        lastSeen:  info.lastSeen,
       };
     });
 
@@ -351,7 +363,7 @@ export async function GET() {
       multipleCheckoutUsers,
       limitExceededUsers,
       _debug: {
-        attemptsTotal:       allAttempts.length,
+        attemptsTotal:       allSnapshot.counts.attempts,
         ...todaySolved.counts,
         errors:              queryErrors,
       },

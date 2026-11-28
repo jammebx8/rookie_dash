@@ -1063,7 +1063,7 @@ export default function DashboardPage() {
               <SectionHeader
                 title="Questions Solved Today — By Feature"
                 icon={BarChart2}
-                sub="Breakdown across Custom Tests, Mock Tests, Compete, Daily Practice & Practice"
+                sub="Breakdown across Mock Tests, Custom Tests, Adaptive & Daily Practice, Question Viewer, Compete & Similar"
               />
               <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-sky-950/70 dark:text-sky-300 dark:border-sky-800/40 shrink-0 tabular-nums">
                 {metrics?.totalQuestionsToday ?? 0} total
@@ -1278,7 +1278,7 @@ export default function DashboardPage() {
                 <SectionHeader
                   title="Never Returned After 1st Product Use"
                   icon={UserMinus}
-                  sub="Active on day 1 only — never returned on any subsequent day"
+                  sub="Active on day 1 only (across all 7 features) — never returned on any subsequent day"
                 />
                 <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/70 dark:text-rose-300 dark:border-rose-800/40 shrink-0">
                   {retention?.neverReturnedAfterUsing?.neverReturnedPct ?? 0}% Drop-off
@@ -1363,7 +1363,7 @@ export default function DashboardPage() {
                 <SectionHeader
                   title="Never Returned After Sign Up"
                   icon={UserX}
-                  sub="Signed up but had 0 activity, or bounced on signup day"
+                  sub="Signed up (>24h ago) with 0 activity or bounced on day 1 across all 7 features"
                 />
                 <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/70 dark:text-rose-300 dark:border-rose-800/40 shrink-0">
                   {retention?.neverReturnedAfterSignup?.neverReturnedPct ?? 0}% Drop-off
@@ -1458,7 +1458,7 @@ export default function DashboardPage() {
               <SectionHeader
                 title={`Cohort Retention — ${retentionInterval === "weekly" ? "Weekly (W1–W8)" : retentionInterval === "monthly" ? "Monthly (M1–M6)" : "Daily (D1–D7)"}`}
                 icon={Repeat2}
-                sub={`% of ${retentionSegment === "paid" ? "PAID" : retentionSegment === "free" ? "FREE" : "ALL"} users who returned in subsequent periods`}
+                sub={`% of ${retentionSegment === "paid" ? "PAID" : retentionSegment === "free" ? "FREE" : "ALL"} users (all 7 features) who returned in subsequent periods`}
               />
             </div>
 
@@ -1805,7 +1805,7 @@ export default function DashboardPage() {
           {/* Recently Active Students */}
           <div className="bg-white dark:bg-[#1b1e22] rounded-[16px] border border-[#ecebe8] dark:border-white/10 shadow-[0_1px_3px_rgba(0,0,0,0.04)] overflow-hidden">
             <div className="px-5 pt-5 pb-3 border-b border-[#ecebe8] dark:border-white/10">
-              <SectionHeader title="Recently Active Students" icon={Zap} sub="Real-time activity from latest sessions · click student to view profile" />
+              <SectionHeader title="Recently Active Students" icon={Zap} sub="Real-time activity across all 7 features · click student to view profile" />
             </div>
             {loading ? (
               <div className="p-5 space-y-3">

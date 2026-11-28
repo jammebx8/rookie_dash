@@ -1,5 +1,10 @@
 import { createServerSupabaseClient } from "@/lib/supabase";
 import { getUserProfiles } from "@/lib/getUserProfiles";
+import {
+  FEATURE_META,
+  fetchAllAuthUsers,
+  fetchPlatformActivitySnapshot,
+} from "@/lib/activity";
 
 export const dynamic = "force-dynamic";
 
@@ -14,31 +19,25 @@ export async function GET() {
     const prevMonthEnd   = new Date(now.getFullYear(), now.getMonth(), 1);
 
     // ── Fetch raw data in parallel ─────────────────────────────────────────
-    const [ordersRes, entitlementsRes, usersRes, activityRes, testsRes] = await Promise.all([
+    const [ordersRes, entitlementsRes, authUsers, activitySnapshot] = await Promise.all([
       sb
         .from("orders")
         .select("id, user_id, plan_id, amount, status, created_at, paid_at")
         .order("created_at", { ascending: false })
-        .limit(5000),
+        .limit(10000),
 
       sb
         .from("entitlements")
         .select("user_id, plan_id, access_until, granted_at")
-        .limit(5000),
-
-      sb.auth.admin.listUsers({ perPage: 1000 }),
-
-      sb
-        .from("user_activity")
-        .select("user_id, answered_at, chapter_title, subject_name")
-        .not("user_id", "is", null)
-        .limit(50000),
-
-      sb
-        .from("test_attempts")
-        .select("id, user_id, title, created_at, status")
-        .not("user_id", "is", null)
         .limit(10000),
+
+      fetchAllAuthUsers(sb),
+
+      fetchPlatformActivitySnapshot(sb, {
+        includeMetaLookup: false,
+        includeSessions: false,
+        includeAnalyticsAllActive: false,
+      }),
     ]);
 
     if (ordersRes.error)       throw new Error(`orders: ${ordersRes.error.message}`);
@@ -46,9 +45,7 @@ export async function GET() {
 
     const orders       = ordersRes.data       ?? [];
     const entitlements = entitlementsRes.data ?? [];
-    const authUsers    = usersRes.data?.users ?? [];
-    const allActivity  = activityRes.data     ?? [];
-    const allTests     = testsRes.data        ?? [];
+    const allTests     = activitySnapshot.testAttempts;
 
     // Map of user signup dates and pricing from auth.users
     const userSignupMap = new Map<string, string>();
@@ -214,6 +211,14 @@ export async function GET() {
       days15plus: 0,
     };
 
+    // Index solved questions across ALL 7 features by user_id
+    const solvedByUser = new Map<string, typeof activitySnapshot.solvedEvents>();
+    for (const ev of activitySnapshot.solvedEvents) {
+      if (!ev.userId) continue;
+      if (!solvedByUser.has(ev.userId)) solvedByUser.set(ev.userId, []);
+      solvedByUser.get(ev.userId)!.push(ev);
+    }
+
     firstPaidOrders.forEach((o, uid) => {
       const paidAt = o.paid_at as string;
       const signupAt = userSignupMap.get(uid) || (o.created_at as string);
@@ -226,29 +231,39 @@ export async function GET() {
       else if (days <= 14) daysBuckets.days8to14++;
       else daysBuckets.days15plus++;
 
-      // Pre-conversion questions
-      const userActsBefore = allActivity.filter((a) => a.user_id === uid && (a.answered_at as string) < paidAt);
-      const questionsBefore = userActsBefore.length;
+      // Pre-conversion questions across ALL 7 features
+      const userSolvedBefore = (solvedByUser.get(uid) ?? []).filter(
+        (ev) => !ev.ts || ev.ts < paidAt
+      );
+      const questionsBefore = userSolvedBefore.length;
 
-      // Pre-conversion tests
-      const userTestsBefore = allTests.filter((t) => t.user_id === uid && (t.created_at as string) < paidAt);
+      // Pre-conversion tests (Custom Tests + Mock Tests)
+      const userTestsBefore = allTests.filter(
+        (t) => t.user_id === uid && t.created_at < paidAt
+      );
       const testsBefore = userTestsBefore.length;
 
-      // Trigger feature / last activity before payment
+      // Trigger feature / last activity before payment across all features
       let lastActDesc: string | null = null;
       let lastActTs: string | null = null;
-      for (const a of userActsBefore) {
-        const ts = a.answered_at as string;
-        if (!lastActTs || ts > lastActTs) {
+      for (const ev of userSolvedBefore) {
+        const ts = ev.ts ?? "";
+        if (ts && (!lastActTs || ts > lastActTs)) {
           lastActTs = ts;
-          lastActDesc = `${a.subject_name ?? "Subject"} · ${a.chapter_title ?? "Practice"}`;
+          const featLabel = FEATURE_META[ev.feature]?.label ?? ev.feature;
+          lastActDesc = ev.chapter
+            ? `${featLabel} · ${ev.chapter}`
+            : ev.subject
+            ? `${featLabel} · ${ev.subject}`
+            : featLabel;
         }
       }
       for (const t of userTestsBefore) {
-        const ts = t.created_at as string;
+        const ts = t.submitted_at || t.started_at || t.created_at;
         if (!lastActTs || ts > lastActTs) {
           lastActTs = ts;
-          lastActDesc = `Custom Test · ${t.title || "Custom Test"}`;
+          const isPyq = Boolean(t.config?.isPyq);
+          lastActDesc = `${isPyq ? "Mock Test (PYQ)" : "Custom Test"} · ${t.title || (isPyq ? "Mock Test" : "Custom Test")}`;
         }
       }
 
@@ -259,7 +274,7 @@ export async function GET() {
         daysToConvert: roundedDays,
         questionsBeforePaying: questionsBefore,
         testsBeforePaying: testsBefore,
-        triggerFeature: lastActDesc || (questionsBefore > 0 ? "Question Viewer" : testsBefore > 0 ? "Custom Test" : "Direct Upgrade"),
+        triggerFeature: lastActDesc || (questionsBefore > 0 ? "Question Solving" : testsBefore > 0 ? "Custom / Mock Test" : "Direct Upgrade"),
         amount: ((o.amount as number) ?? 0) / PAISE,
         planId: (o.plan_id as string) ?? "rookie_pass_yearly",
       });

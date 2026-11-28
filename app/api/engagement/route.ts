@@ -14,7 +14,7 @@
  */
 import { createServerSupabaseClient } from "@/lib/supabase";
 import { getUserProfiles } from "@/lib/getUserProfiles";
-import { fetchUnifiedActiveEvents } from "@/lib/activity";
+import { fetchPaginatedSince, fetchUnifiedActiveEvents } from "@/lib/activity";
 
 export const dynamic = "force-dynamic";
 
@@ -37,15 +37,24 @@ export async function GET() {
     const [unified, analyticsRes] = await Promise.all([
       fetchUnifiedActiveEvents(sb, thirtyDaysISO),
 
-      sb
-        .from("analytics_events")
-        .select("student_id, session_id, event_name, ts, metadata")
-        .gte("ts", thirtyDaysISO)
-        .limit(50000),
+      fetchPaginatedSince<{
+        student_id: string | null;
+        session_id: string | null;
+        event_name: string;
+        ts: string;
+        metadata: Record<string, unknown> | null;
+      }>(
+        sb,
+        "analytics_events",
+        "student_id, session_id, event_name, ts, metadata",
+        "ts",
+        thirtyDaysISO,
+        100000
+      ),
     ]);
 
     const errors: Record<string, string> = { ...unified.errors };
-    if (analyticsRes.error) errors.analytics = analyticsRes.error.message;
+    if (analyticsRes.error) errors.analytics = analyticsRes.error;
 
     const events = unified.events;
 

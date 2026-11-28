@@ -7,6 +7,7 @@
  */
 
 import { createServerSupabaseClient } from "@/lib/supabase";
+import { fetchAllAuthUsers } from "@/lib/activity";
 
 export interface UserProfile {
   id:        string;
@@ -23,19 +24,11 @@ export async function getUserProfiles(
 
   try {
     const sb = createServerSupabaseClient();
-
-    // listUsers is paginated — fetch up to 1000 at once (Supabase max per page).
-    // For dashboards with <1000 active users per day this single call is enough.
-    const { data, error } = await sb.auth.admin.listUsers({ perPage: 1000 });
-
-    if (error) {
-      console.error("[getUserProfiles] admin.listUsers error:", error.message);
-      return profileMap;
-    }
+    const users = await fetchAllAuthUsers(sb);
 
     const idSet = new Set(userIds);
 
-    for (const user of data.users) {
+    for (const user of users) {
       if (!idSet.has(user.id)) continue;
 
       const meta      = (user.user_metadata ?? {}) as Record<string, string>;

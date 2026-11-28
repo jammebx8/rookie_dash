@@ -80,6 +80,8 @@ interface UserDetailData {
     correct: boolean;
     timeTakenSec: number;
     createdAt: string;
+    feature?: string;
+    featureLabel?: string;
   }[];
   chapters: {
     chapter: string;
@@ -497,7 +499,7 @@ export default function UserProfilePage({
           <div className={`${CARD} p-4`}>
             <div className="flex items-center gap-1.5 text-xs text-slate-500 mb-1">
               <FileText size={14} className="text-violet-500" />
-              <span>Custom Tests Taken</span>
+              <span>Tests Taken</span>
             </div>
             <p className="text-2xl font-black text-slate-900 tabular-nums">
               {kpis.totalTests}
@@ -569,30 +571,34 @@ export default function UserProfilePage({
             <div className="overflow-x-auto max-h-[400px] overflow-y-auto">
               <table className="w-full text-xs text-left">
                 <thead className="bg-[#f8f8f7] dark:bg-[#16181c] text-[#475569] dark:text-[#cbd5e1] border-b border-[#ecebe8] dark:border-white/10 uppercase text-[10px] font-bold tracking-wider sticky top-0">
-                  <tr>
-                    <th className="py-2.5 px-5">Result</th>
-                    <th className="py-2.5 px-3">Question ID</th>
-                    <th className="py-2.5 px-3">Time Taken</th>
-                    <th className="py-2.5 px-5 text-right">Attempted At</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {recentAttempts.map((a) => (
-                    <tr key={a.id} className="hover:bg-slate-50 transition">
-                      <td className="py-2 px-5">
-                        {a.correct ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold text-[10px] bg-emerald-100 text-emerald-800">
-                            <CheckCircle size={10} /> Correct
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold text-[10px] bg-rose-100 text-rose-800">
-                            <XCircle size={10} /> Incorrect
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-2 px-3 font-mono text-[11px] text-slate-600">
-                        {a.questionId ? `${a.questionId.slice(0, 12)}…` : "—"}
-                      </td>
+                    <tr className="py-2.5">
+                      <th className="py-2.5 px-5">Result</th>
+                      <th className="py-2.5 px-3">Feature</th>
+                      <th className="py-2.5 px-3">Question ID</th>
+                      <th className="py-2.5 px-3">Time Taken</th>
+                      <th className="py-2.5 px-5 text-right">Attempted At</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {recentAttempts.map((a) => (
+                      <tr key={a.id} className="hover:bg-slate-50 transition">
+                        <td className="py-2 px-5">
+                          {a.correct ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold text-[10px] bg-emerald-100 text-emerald-800">
+                              <CheckCircle size={10} /> Correct
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold text-[10px] bg-rose-100 text-rose-800">
+                              <XCircle size={10} /> Incorrect
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2 px-3 text-[11px] font-medium text-slate-700">
+                          {a.featureLabel ?? "Practice"}
+                        </td>
+                        <td className="py-2 px-3 font-mono text-[11px] text-slate-600">
+                          {a.questionId ? `${a.questionId.slice(0, 12)}…` : "—"}
+                        </td>
                       <td className="py-2 px-3 text-slate-500 font-medium">
                         {a.timeTakenSec ? `${a.timeTakenSec}s` : "—"}
                       </td>

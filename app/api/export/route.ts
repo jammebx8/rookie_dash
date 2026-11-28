@@ -16,6 +16,7 @@
  */
 import { createServerSupabaseClient } from "@/lib/supabase";
 import { NextRequest } from "next/server";
+import { fetchPaginatedSince, fetchUnifiedActiveEvents } from "@/lib/activity";
 
 export const dynamic = "force-dynamic";
 
@@ -56,14 +57,16 @@ export async function GET(req: NextRequest) {
 
     // ── events ────────────────────────────────────────────────────────────────
     if (type === "events") {
-      const { data, error } = await sb
-        .from("analytics_events")
-        .select("id, student_id, session_id, event_name, ts, question_id, test_id, feature, subject, chapter, difficulty, duration_ms, metadata")
-        .gte("ts", isoSince)
-        .order("ts", { ascending: false })
-        .limit(500_000);
+      const { data, error } = await fetchPaginatedSince<Record<string, unknown>>(
+        sb,
+        "analytics_events",
+        "id, student_id, session_id, event_name, ts, question_id, test_id, feature, subject, chapter, difficulty, duration_ms, metadata",
+        "ts",
+        isoSince,
+        500_000
+      );
 
-      if (error) throw new Error(error.message);
+      if (error) throw new Error(error);
 
       const headers = [
         "id", "student_id", "session_id", "event_name", "ts",
@@ -71,7 +74,7 @@ export async function GET(req: NextRequest) {
         "difficulty", "duration_ms", "metadata",
       ];
 
-      const rows = (data ?? []).map((e: Record<string, unknown>) => [
+      const rows = data.map((e: Record<string, unknown>) => [
         e.id, e.student_id, e.session_id, e.event_name, e.ts,
         e.question_id, e.test_id, e.feature, e.subject, e.chapter,
         e.difficulty, e.duration_ms,
@@ -92,13 +95,16 @@ export async function GET(req: NextRequest) {
     // ── summary ───────────────────────────────────────────────────────────────
     if (type === "summary") {
       // Per-student per-feature per-day aggregation
-      const { data, error } = await sb
-        .from("analytics_events")
-        .select("student_id, session_id, feature, event_name, ts, question_id, duration_ms, subject, chapter")
-        .gte("ts", isoSince)
-        .limit(500_000);
+      const { data, error } = await fetchPaginatedSince<Record<string, unknown>>(
+        sb,
+        "analytics_events",
+        "student_id, session_id, feature, event_name, ts, question_id, duration_ms, subject, chapter",
+        "ts",
+        isoSince,
+        500_000
+      );
 
-      if (error) throw new Error(error.message);
+      if (error) throw new Error(error);
 
       type SumKey  = string;
       type SumBucket = {
@@ -109,7 +115,7 @@ export async function GET(req: NextRequest) {
 
       const buckets = new Map<SumKey, SumBucket>();
 
-      for (const e of (data ?? []) as Record<string, unknown>[]) {
+      for (const e of data) {
         const sid  = (e.student_id as string | null) ?? "anon";
         const feat = (e.feature    as string | null) ?? "unknown";
         const day  = (e.ts         as string).slice(0, 10);
@@ -126,7 +132,7 @@ export async function GET(req: NextRequest) {
         const ev = e.event_name as string;
         b.events++;
         if (e.session_id) b.sessions.add(e.session_id as string);
-        if (ev === "question_answered") b.questions_answered++;
+        if (ev === "question_answered" || ev === "compete_question_answered") b.questions_answered++;
         if (ev === "question_correct")  b.questions_correct++;
         if (ev === "solution_read")     { b.solution_reads++; b.total_read_ms += (e.duration_ms as number) ?? 0; }
       }
@@ -162,26 +168,17 @@ export async function GET(req: NextRequest) {
 
     // ── cohorts ───────────────────────────────────────────────────────────────
     if (type === "cohorts") {
-      // Pull 60 days of activity for D7 cohort windows
+      // Pull 60 days of unified activity across ALL 7 features for D7 cohort windows
       const sixtyAgo = new Date(Date.now() - 59 * 86_400_000);
-      sixtyAgo.setHours(0, 0, 0, 0);
+      sixtyAgo.setUTCHours(0, 0, 0, 0);
 
-      const { data, error } = await sb
-        .from("user_activity")
-        .select("user_id, answered_at")
-        .gte("answered_at", sixtyAgo.toISOString())
-        .not("user_id", "is", null)
-        .limit(200_000);
-
-      if (error) throw new Error(error.message);
+      const unified = await fetchUnifiedActiveEvents(sb, sixtyAgo.toISOString());
 
       // Build userDays
       const userDays = new Map<string, Set<string>>();
-      for (const r of (data ?? []) as Record<string, unknown>[]) {
-        const uid = r.user_id as string;
-        const day = (r.answered_at as string).slice(0, 10);
-        if (!userDays.has(uid)) userDays.set(uid, new Set());
-        userDays.get(uid)!.add(day);
+      for (const ev of unified.events) {
+        if (!userDays.has(ev.uid)) userDays.set(ev.uid, new Set());
+        userDays.get(ev.uid)!.add(ev.day);
       }
 
       // First seen
@@ -195,13 +192,13 @@ export async function GET(req: NextRequest) {
         cohortMap.get(day)!.add(uid);
       });
 
-      const today = new Date(); today.setHours(0, 0, 0, 0);
+      const nowUtc = new Date();
+      const today = new Date(Date.UTC(nowUtc.getUTCFullYear(), nowUtc.getUTCMonth(), nowUtc.getUTCDate()));
       const headers = ["cohort_date", "cohort_size", "d1", "d2", "d3", "d4", "d5", "d6", "d7"];
       const rows: unknown[][] = [];
 
       for (let c = 29; c >= 0; c--) {
-        const cohortDate = new Date(Date.now() - c * 86_400_000);
-        cohortDate.setHours(0, 0, 0, 0);
+        const cohortDate = new Date(today.getTime() - c * 86_400_000);
         const key    = cohortDate.toISOString().slice(0, 10);
         const cohort = cohortMap.get(key);
         if (!cohort || cohort.size === 0) continue;
@@ -209,7 +206,6 @@ export async function GET(req: NextRequest) {
         const dn: (number | string)[] = [];
         for (let n = 1; n <= 7; n++) {
           const target = new Date(cohortDate.getTime() + n * 86_400_000);
-          target.setHours(0, 0, 0, 0);
           if (target > today) { dn.push(""); continue; }
           const targetKey = target.toISOString().slice(0, 10);
           const returned  = [...cohort].filter(uid => userDays.get(uid)?.has(targetKey)).length;
