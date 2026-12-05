@@ -5,6 +5,7 @@ import {
   FEATURE_META,
   fetchPlatformActivitySnapshot,
 } from "@/lib/activity";
+import { computeBuddyUsage } from "@/lib/buddyUsage";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +29,7 @@ export async function GET() {
       ordersRes,
       entitlementsRes,
       streakStatsRes,
+      buddyUsage,
     ] = await Promise.all([
       computeTodaySolvedData(sb, todayISO),
       fetchPlatformActivitySnapshot(sb, {
@@ -48,6 +50,7 @@ export async function GET() {
         .limit(10000),
 
       sb.from("user_streaks").select("current_streak, longest_streak"),
+      computeBuddyUsage(sb),
     ]);
 
     // ── Per-query error surface ───────────────────────────────────────────────
@@ -362,6 +365,7 @@ export async function GET() {
       recentUsers,
       multipleCheckoutUsers,
       limitExceededUsers,
+      buddyUsage,
       _debug: {
         attemptsTotal:       allSnapshot.counts.attempts,
         ...todaySolved.counts,

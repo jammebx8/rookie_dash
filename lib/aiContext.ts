@@ -18,12 +18,11 @@ export const PLATFORM_AND_SCHEMA_CONTEXT = `
 
 ## 2. Monetization, Pricing & Paywall Architecture
 - **Free Tier**:
-  - Question Viewer: **3 free AI solutions per day** (enforced client-side via \`SOL_LIMIT\`).
-  - Custom Tests: **1 free custom test per day** (enforced in \`/api/tests/create\`).
+  - Shared Daily Limit: **3 free AI solutions / similar questions per day** total across Question Viewer, Daily Practice, Adaptive Practice, Bookmarks, and Similar Questions.
+  - Custom Tests: Paid feature (Rookie Pass required).
   - PYQ Mock Tests: **1 free PYQ shift** unlocked (\`FREE_SHIFT\`).
-  - **Known Paywall Gaps**: Adaptive Practice (\`/practice\`) and Bookmarks (\`/bookmark\`) currently have NO paywall / unlimited solutions; JEE Advanced chapters are gated behind Rookie Pass.
 - **Paid Plan ("Rookie Pass")**:
-  - \`rookie_pass_yearly\` in \`public.plans\`: **₹399 / year** (365 days), paid via Razorpay checkout.
+  - \`rookie_pass_yearly\` in \`public.plans\`: **₹1,999 / year** (365 days), with a **₹999 / year** 24-hour welcome discount on signup, paid via Razorpay checkout.
   - **Custom Sales**: Admins can grant time-limited personalized discounts (\`user_custom_sales\` table and \`auth.users.app_metadata.custom_sale\`) to recover abandoned checkouts or nudge high-intent users.
   - **Manual Pass Grants**: Admins can grant passes directly via \`/grant-pass\` (writes to \`public.entitlements\`).
 - **Checkout Funnel**:

@@ -16,6 +16,7 @@
 import { NextRequest } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase";
 import { fetchPaginatedSince, fetchUnifiedActiveEvents } from "@/lib/activity";
+import { computeBuddyUsage, type BuddyUsageSummary } from "@/lib/buddyUsage";
 
 export const dynamic = "force-dynamic";
 
@@ -112,6 +113,7 @@ export interface FeaturesData {
   impact_metrics?:       ImpactMetrics;
   daily_events:          { date: string; label: string; count: number }[];
   top_chapters:          { chapter: string; subject: string; opens: number }[];
+  buddy_usage?:          BuddyUsageSummary;
   error?:                string;
 }
 
@@ -646,6 +648,15 @@ export async function GET(req: NextRequest) {
       },
     };
 
+    const buddy_usage = await computeBuddyUsage(sb, {
+      userFilter:
+        segment === "paid"
+          ? (uid) => paidUserIds.has(uid)
+          : segment === "free"
+          ? (uid) => !paidUserIds.has(uid)
+          : undefined,
+    });
+
     return Response.json({
       segment,
       feature_counts,
@@ -656,6 +667,7 @@ export async function GET(req: NextRequest) {
       impact_metrics,
       daily_events,
       top_chapters,
+      buddy_usage,
     } satisfies FeaturesData);
 
   } catch (err) {

@@ -37,6 +37,8 @@ import {
   Globe,
   Phone,
 } from "lucide-react";
+import { AiBuddyUsageCard } from "@/app/components/AiBuddyUsageCard";
+import type { BuddyUsageSummary } from "@/lib/buddyUsage";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -132,6 +134,7 @@ interface MetricsData {
   topChapters: Chapter[];
   weeklyActivity: WeekDay[];
   recentUsers: RecentUser[];
+  buddyUsage?: BuddyUsageSummary;
   multipleCheckoutUsers?: {
     totalOpeners: number;
     multiOpenersCount: number;
@@ -1226,6 +1229,9 @@ export default function DashboardPage() {
           </div>
         </div>
 
+        {/* ── AI Buddy Usage (Most used + percentage breakdown) ── */}
+        <AiBuddyUsageCard usage={metrics?.buddyUsage} loading={loading} />
+
         {/* ── Streak Stats Strip ── */}
         <div className="bg-white dark:bg-[#1b1e22] rounded-[16px] border border-[#ecebe8] dark:border-white/10 p-5 shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-3">
@@ -2118,9 +2124,14 @@ export default function DashboardPage() {
                               <Sparkles size={10} />
                               ₹{u.currentPrice} (Custom · {u.saleHoursLeft}h left)
                             </span>
+                          ) : u.saleType === "welcome" ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] font-bold text-[10px] bg-[#e3f1ff] text-[#1d4f86] dark:bg-sky-950/70 dark:text-sky-300">
+                              <Sparkles size={10} />
+                              ₹{u.currentPrice ?? 999} (Welcome · {u.saleHoursLeft}h left)
+                            </span>
                           ) : (
                             <span className="inline-flex items-center px-2 py-0.5 rounded-[6px] font-medium text-[10px] bg-[#f1f1ef] text-[#55514e] dark:bg-white/10 dark:text-[#b6bbc5]">
-                              ₹399 (Standard Base)
+                              ₹1,999 (Standard Base)
                             </span>
                           )}
                         </div>
@@ -2196,16 +2207,26 @@ export default function DashboardPage() {
                               <div className="flex flex-col gap-0.5">
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] font-bold text-[10px] bg-[#fff1f4] text-[#ff4f7b] dark:bg-rose-950/70 dark:text-rose-300 w-fit">
                                   <Sparkles size={10} />
-                                  ₹{u.currentPrice ?? 399} (Custom)
+                                  ₹{u.currentPrice ?? 1999} (Custom)
                                 </span>
                                 <span className="text-[10px] text-[#ff4f7b] dark:text-rose-400 font-medium">
                                   ⚡ {u.saleHoursLeft}h left
                                 </span>
                               </div>
+                            ) : u.saleType === "welcome" ? (
+                              <div className="flex flex-col gap-0.5">
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] font-bold text-[10px] bg-[#e3f1ff] text-[#1d4f86] dark:bg-sky-950/70 dark:text-sky-300 w-fit">
+                                  <Sparkles size={10} />
+                                  ₹{u.currentPrice ?? 999} (24h Welcome)
+                                </span>
+                                <span className="text-[10px] text-[#1d4f86] dark:text-sky-400 font-medium">
+                                  ⏳ {u.saleHoursLeft}h left
+                                </span>
+                              </div>
                             ) : (
                               <div className="flex flex-col gap-0.5">
                                 <span className="inline-flex items-center px-2 py-0.5 rounded-[6px] font-medium text-[10px] bg-[#f1f1ef] text-[#55514e] dark:bg-white/10 dark:text-[#b6bbc5] w-fit">
-                                  ₹399 (Standard Base)
+                                  ₹1,999 (Standard Base)
                                 </span>
                                 <span className="text-[10px] text-[#736d68] dark:text-[#868c97]">Standard yearly price</span>
                               </div>

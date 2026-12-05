@@ -101,8 +101,8 @@ export async function GET() {
       const isPaid = paidUserMap.has(u.id);
       const signupAgeMs = nowTime - new Date(u.created_at).getTime();
 
-      // Standard annual price is ₹399 unless a custom sale is active
-      let currentPrice = 399;
+      // Standard annual price is ₹1,999; first 24h after signup is ₹999 welcome discount
+      let currentPrice = 1999;
       let saleType: "custom" | "welcome" | "none" = "none";
       let saleExpiresAt: string | null = null;
       let saleRemainingMs = 0;
@@ -119,6 +119,13 @@ export async function GET() {
         saleType = "custom";
         saleExpiresAt = String(customSale.expires_at);
         saleRemainingMs = Math.max(0, new Date(saleExpiresAt).getTime() - nowTime);
+        saleHoursLeft = Number((saleRemainingMs / (3600 * 1000)).toFixed(1));
+      } else if (signupAgeMs >= 0 && signupAgeMs < ONE_DAY_MS) {
+        currentPrice = 999;
+        saleType = "welcome";
+        const expMs = new Date(u.created_at).getTime() + ONE_DAY_MS;
+        saleExpiresAt = new Date(expMs).toISOString();
+        saleRemainingMs = Math.max(0, expMs - nowTime);
         saleHoursLeft = Number((saleRemainingMs / (3600 * 1000)).toFixed(1));
       }
 

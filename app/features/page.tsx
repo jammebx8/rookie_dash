@@ -6,6 +6,7 @@ import {
   TrendingUp, TrendingDown, Swords,
 } from "lucide-react";
 import type { FeaturesData } from "@/app/api/features/route";
+import { AiBuddyUsageCard } from "@/app/components/AiBuddyUsageCard";
 
 // ─── Design tokens ────────────────────────────────────────────────────────────
 const CARD = "bg-white dark:bg-[#1b1e22] rounded-[16px] border border-[#ecebe8] dark:border-white/10 shadow-[0_1px_3px_rgba(0,0,0,0.04)]";
@@ -903,6 +904,13 @@ export default function FeaturesPage() {
             </div>
           )}
         </div>
+
+        {/* ── AI Buddy Usage Breakdown ── */}
+        <AiBuddyUsageCard
+          usage={data?.buddy_usage}
+          loading={loading}
+          subtitle={`Most used AI study buddy & percentage share · ${segment === "all" ? "All Users" : segment === "free" ? "Free Users" : "Paid Users"}`}
+        />
 
         {/* ══════════════════════════════════════════════════════════════════
             SECTION 2 — Custom Test Funnel

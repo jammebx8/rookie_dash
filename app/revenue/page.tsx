@@ -297,7 +297,7 @@ export default function RevenuePage() {
 
   // ── Custom sale modal state ───────────────────────────────────────────────
   const [saleTarget, setSaleTarget] = useState<{ userId: string; name: string; email: string } | null>(null);
-  const [salePrice, setSalePrice] = useState("399");
+  const [salePrice, setSalePrice] = useState("999");
   const [saleHours, setSaleHours] = useState("24");
   const [saleReason, setSaleReason] = useState("");
   const [salePassword, setSalePassword] = useState("");
@@ -306,7 +306,7 @@ export default function RevenuePage() {
 
   const openSaleModal = (userId: string, name: string, email: string) => {
     setSaleTarget({ userId, name, email });
-    setSalePrice("399");
+    setSalePrice("999");
     setSaleHours("24");
     setSaleReason("");
     setSalePassword("");

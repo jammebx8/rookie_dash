@@ -21,7 +21,8 @@ export async function GET(req: NextRequest) {
 
     const user = userData.user;
     const now = new Date();
-    const basePrice = 399;
+    const basePrice = 1999;
+    const welcomePrice = 999;
 
     // 1. Check custom sale in app_metadata
     let activeCustomSale: {
@@ -82,13 +83,22 @@ export async function GET(req: NextRequest) {
       tableExists = false;
     }
 
-    // 2. Standard yearly base price is ₹399
+    // 2. Check 24h welcome sale (< 24h since signup) vs standard ₹1,999 base price
+    const ONE_DAY_MS = 24 * 3600 * 1000;
+    const signupMs = user.created_at ? new Date(user.created_at).getTime() : NaN;
+    const welcomeExpiresMs = !Number.isNaN(signupMs) ? signupMs + ONE_DAY_MS : 0;
+    const welcomeRemainingMs = welcomeExpiresMs > now.getTime() ? welcomeExpiresMs - now.getTime() : 0;
+    const welcomeActive = welcomeRemainingMs > 0;
+
     let effectivePrice = basePrice;
     let effectiveSaleType: "custom" | "welcome" | "none" = "none";
 
     if (activeCustomSale) {
       effectivePrice = activeCustomSale.customPrice;
       effectiveSaleType = "custom";
+    } else if (welcomeActive) {
+      effectivePrice = welcomePrice;
+      effectiveSaleType = "welcome";
     }
 
     return NextResponse.json({
@@ -98,10 +108,10 @@ export async function GET(req: NextRequest) {
       effectiveSaleType,
       activeCustomSale,
       welcomeSale: {
-        isActive: false,
-        expiresAt: null,
-        remainingMs: 0,
-        remainingHours: 0,
+        isActive: welcomeActive,
+        expiresAt: welcomeActive ? new Date(welcomeExpiresMs).toISOString() : null,
+        remainingMs: welcomeRemainingMs,
+        remainingHours: welcomeActive ? Number((welcomeRemainingMs / (3600 * 1000)).toFixed(1)) : 0,
       },
       tableExists,
     });
@@ -127,7 +137,7 @@ export async function POST(req: NextRequest) {
 
     const priceNum = Number(customPrice);
     if (isNaN(priceNum) || priceNum <= 0) {
-      return NextResponse.json({ error: "Valid customPrice in Rupees is required (e.g. 399)" }, { status: 400 });
+      return NextResponse.json({ error: "Valid customPrice in Rupees is required (e.g. 999)" }, { status: 400 });
     }
 
     const durationNum = Number(durationHours);
