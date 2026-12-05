@@ -9,6 +9,7 @@ import {
   Zap,
   DollarSign,
   ShieldCheck,
+  Sparkles,
   Sun,
   Moon,
   Menu,
@@ -17,10 +18,11 @@ import {
 import { useNightOwl } from "@/lib/theme";
 
 const TABS = [
-  { href: "/",          label: "Dashboard",  icon: LayoutDashboard },
-  { href: "/features",  label: "Features",   icon: Zap            },
-  { href: "/revenue",   label: "Revenue",    icon: DollarSign     },
-  { href: "/grant-pass",label: "Grant Pass", icon: ShieldCheck    },
+  { href: "/",             label: "Dashboard",    icon: LayoutDashboard },
+  { href: "/features",     label: "Features",     icon: Zap             },
+  { href: "/revenue",      label: "Revenue",      icon: DollarSign      },
+  { href: "/grant-pass",   label: "Grant Pass",   icon: ShieldCheck     },
+  { href: "/intelligence", label: "Intelligence", icon: Sparkles        },
 ] as const;
 
 export function NavBar() {

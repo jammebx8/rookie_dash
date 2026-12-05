@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import { NavBar } from "./NavBar";
+import { AiQuickDrawer } from "./components/AiQuickDrawer";
 
 export const metadata: Metadata = {
   title: "Rookie — Admin Analytics & Operations",
@@ -39,6 +40,7 @@ export default function RootLayout({
       <body className="min-h-full flex flex-col bg-[#f8f8f7] dark:bg-[#0f1115] text-[#0f172a] dark:text-[#f8fafc] antialiased">
         <NavBar />
         <main className="flex-1 w-full">{children}</main>
+        <AiQuickDrawer />
       </body>
     </html>
   );
