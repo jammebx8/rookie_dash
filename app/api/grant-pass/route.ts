@@ -98,7 +98,7 @@ async function ensurePlanExists(
       await sb.from("plans").insert({
         id: PLAN_ID,
         display_name: "Rookie Pass — 1 Year",
-        price_paise: 29900,
+        price_paise: 199900,
         duration_days: 365,
         currency: "INR",
         active: true,

@@ -4,7 +4,6 @@ import {
   fetchAllAuthUsers,
   fetchPaginatedSince,
   fetchPlatformActivitySnapshot,
-  type FeatureKey,
 } from "@/lib/activity";
 import { getUserProfiles } from "@/lib/getUserProfiles";
 
@@ -935,7 +934,7 @@ async function handleBehavioralCohort(analysisType: string) {
     sb.from("users").select("id, cl, exam, phone").limit(20000),
   ]);
   const pubMap = new Map((pubRes.data ?? []).map((u) => [u.id as string, u]));
-  let totalAuth = authUsers.length;
+  const totalAuth = authUsers.length;
   let missingPublicRow = 0;
   let missingClass = 0;
   let missingExam = 0;

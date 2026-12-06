@@ -3,6 +3,7 @@ import { getUserProfiles } from "@/lib/getUserProfiles";
 import {
   computeTodaySolvedData,
   FEATURE_META,
+  fetchAllAuthUsers,
   fetchPlatformActivitySnapshot,
 } from "@/lib/activity";
 import { computeBuddyUsage } from "@/lib/buddyUsage";
@@ -30,6 +31,7 @@ export async function GET() {
       entitlementsRes,
       streakStatsRes,
       buddyUsage,
+      authUsers,
     ] = await Promise.all([
       computeTodaySolvedData(sb, todayISO),
       fetchPlatformActivitySnapshot(sb, {
@@ -51,7 +53,21 @@ export async function GET() {
 
       sb.from("user_streaks").select("current_streak, longest_streak"),
       computeBuddyUsage(sb),
+      fetchAllAuthUsers(sb),
     ]);
+
+    const hardLimitMap = new Map<string, { enabled: boolean; enabledAt: string | null }>();
+    for (const u of authUsers) {
+      const hl = (u.app_metadata as Record<string, unknown> | undefined)?.hard_limit as
+        | { enabled?: boolean; enabled_at?: string | null }
+        | undefined;
+      if (hl) {
+        hardLimitMap.set(u.id, {
+          enabled: Boolean(hl.enabled),
+          enabledAt: hl.enabled_at ?? null,
+        });
+      }
+    }
 
     // ── Per-query error surface ───────────────────────────────────────────────
     const queryErrors: Record<string, string> = {
@@ -293,7 +309,7 @@ export async function GET() {
     // ── Fetch profiles ────────────────────────────────────────────────────────
     const recentUserIds = topRecentEntries.map(([uid]) => uid);
     const multiCheckoutUids = multiCheckoutEntries.slice(0, 50).map(([uid]) => uid);
-    const exceededUids = exceededUsersList.slice(0, 50).map((u) => u.userId);
+    const exceededUids = exceededUsersList.slice(0, 100).map((u) => u.userId);
 
     const allProfileUids = [...new Set([...recentUserIds, ...multiCheckoutUids, ...exceededUids])];
     const profileMap = await getUserProfiles(allProfileUids);
@@ -340,13 +356,16 @@ export async function GET() {
       exceededCount: exceededUsersList.length,
       exceededRate: userDayActivity.size > 0 ? Math.round((exceededUsersList.length / userDayActivity.size) * 100) : 0,
       keptSolvingBuckets,
-      users: exceededUsersList.slice(0, 40).map((u) => {
+      users: exceededUsersList.slice(0, 100).map((u) => {
         const p = profileMap.get(u.userId);
+        const hl = hardLimitMap.get(u.userId);
         return {
           ...u,
           name: p?.name ?? u.userId.slice(0, 8),
           email: p?.email ?? "",
           avatarUrl: p?.avatarUrl ?? "",
+          hardLimitEnabled: hl?.enabled ?? false,
+          hardLimitEnabledAt: hl?.enabledAt ?? null,
         };
       }),
     };

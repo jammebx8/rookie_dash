@@ -100,7 +100,6 @@ export default function IntelligencePage() {
   const loadSnapshot = useCallback(async (forceRefresh = false) => {
     try {
       if (forceRefresh) setRefreshingSnap(true);
-      else setLoadingSnap(true);
 
       const res = await fetch(`/api/ai${forceRefresh ? "?refresh=1" : ""}`, {
         cache: "no-store",
@@ -117,8 +116,24 @@ export default function IntelligencePage() {
   }, []);
 
   useEffect(() => {
-    loadSnapshot(false);
-  }, [loadSnapshot]);
+    let active = true;
+    (async () => {
+      try {
+        const res = await fetch("/api/ai", { cache: "no-store" });
+        const data = await res.json();
+        if (!active) return;
+        if (data.snapshot) setSnapshot(data.snapshot);
+        if (data.model) setModelName(data.model);
+      } catch (err) {
+        console.error("Failed to load AI snapshot:", err);
+      } finally {
+        if (active) setLoadingSnap(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });

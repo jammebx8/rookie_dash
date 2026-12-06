@@ -57,12 +57,19 @@ export const ALL_FEATURE_KEYS: FeatureKey[] = [
   "similar",
 ];
 
-// Events that represent passive page loads rather than active feature usage.
+// Events that represent passive page loads / exits / paywall impressions rather than active feature usage.
 const PASSIVE_EVENTS = new Set([
   "website_visit",
   "page_view",
+  "page_leave",
   "session_started",
   "session_ended",
+  "rookie_pass_modal_viewed",
+  "rookie_pass_modal_dismissed",
+  "hard_limit_blocked",
+  "checkout_opened",
+  "hard_limit_assigned",
+  "hard_limit_removed",
 ]);
 
 export function isActiveFeatureEvent(eventName?: string | null): boolean {
@@ -280,6 +287,11 @@ export interface PlatformTestAttempt {
   status?: string | null;
   score?: number | null;
   max_score?: number | null;
+  correct_count?: number | null;
+  incorrect_count?: number | null;
+  unattempted_count?: number | null;
+  time_taken_seconds?: number | null;
+  duration_seconds?: number | null;
   config: Record<string, unknown> | null;
   created_at: string;
   started_at: string | null;
@@ -349,7 +361,7 @@ export async function fetchPlatformActivitySnapshot(
     const taRes = await fetchPaginatedSince<PlatformTestAttempt>(
       sb,
       "test_attempts",
-      "id, user_id, title, status, score, max_score, config, created_at, started_at, submitted_at",
+      "id, user_id, title, status, score, max_score, correct_count, incorrect_count, unattempted_count, time_taken_seconds, duration_seconds, config, created_at, started_at, submitted_at",
       "created_at",
       undefined,
       10000,
@@ -499,8 +511,15 @@ export async function fetchPlatformActivitySnapshot(
           next = next
             .neq("event_name", "website_visit")
             .neq("event_name", "page_view")
+            .neq("event_name", "page_leave")
             .neq("event_name", "session_started")
-            .neq("event_name", "session_ended");
+            .neq("event_name", "session_ended")
+            .neq("event_name", "rookie_pass_modal_viewed")
+            .neq("event_name", "rookie_pass_modal_dismissed")
+            .neq("event_name", "hard_limit_blocked")
+            .neq("event_name", "checkout_opened")
+            .neq("event_name", "hard_limit_assigned")
+            .neq("event_name", "hard_limit_removed");
         } else {
           next = next.in("event_name", [
             "question_answered",

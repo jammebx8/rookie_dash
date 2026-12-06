@@ -112,7 +112,7 @@ export async function POST(req: NextRequest) {
 
     const toolTraces: ToolTrace[] = [];
     let finalContent = "";
-    let usageTotal = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+    const usageTotal = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
 
     const MAX_ROUNDS = 6;
     for (let round = 0; round < MAX_ROUNDS; round++) {

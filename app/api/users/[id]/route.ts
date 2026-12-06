@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase";
-import { FEATURE_META, fetchPlatformActivitySnapshot } from "@/lib/activity";
+import { ALL_FEATURE_KEYS, FEATURE_META, fetchPlatformActivitySnapshot } from "@/lib/activity";
 
 export const dynamic = "force-dynamic";
 
@@ -131,9 +131,15 @@ export async function GET(
       .sort((a, b) => (b.ts ?? "").localeCompare(a.ts ?? ""))
       .slice(0, 50);
 
-    // Custom sale info
+    // Custom sale & Welcome sale info (Base: ₹1,999/yr, Welcome 24h: ₹999/yr)
     const now = new Date();
-    const metaSale = (authUser?.app_metadata as Record<string, unknown> | undefined)?.custom_sale as Record<string, unknown> | undefined;
+    const nowTime = now.getTime();
+    const BASE_PRICE = 1999;
+    const WELCOME_PRICE = 999;
+    const ONE_DAY_MS = 24 * 3600 * 1000;
+
+    const appMeta = (authUser?.app_metadata ?? {}) as Record<string, unknown>;
+    const metaSale = appMeta.custom_sale as Record<string, unknown> | undefined;
     let activeCustomSale: {
       customPrice: number;
       customPricePaise: number;
@@ -155,16 +161,111 @@ export async function GET(
         expiresAt,
         durationHours: Number(metaSale.duration_hours) || 24,
         reason: String(metaSale.reason || "Custom Discount"),
-        remainingMs: Math.max(0, new Date(expiresAt).getTime() - now.getTime()),
+        remainingMs: Math.max(0, new Date(expiresAt).getTime() - nowTime),
       };
     }
 
-    let effectivePrice = 399;
+    const signupMs = authUser?.created_at ? new Date(authUser.created_at).getTime() : NaN;
+    const welcomeExpiresMs = !Number.isNaN(signupMs) ? signupMs + ONE_DAY_MS : 0;
+    const welcomeRemainingMs = welcomeExpiresMs > nowTime ? welcomeExpiresMs - nowTime : 0;
+    const welcomeActive = welcomeRemainingMs > 0;
+
+    let effectivePrice = BASE_PRICE;
     let saleType: "custom" | "welcome" | "none" = "none";
     if (activeCustomSale) {
       effectivePrice = activeCustomSale.customPrice;
       saleType = "custom";
+    } else if (welcomeActive) {
+      effectivePrice = WELCOME_PRICE;
+      saleType = "welcome";
     }
+
+    // Hard limit A/B test status & today's usage
+    const hlMeta = (appMeta.hard_limit ?? {}) as Record<string, unknown>;
+    const todayStr = now.toISOString().slice(0, 10);
+    const todaySolvedSet = new Set<string>();
+    let todaySolvedCount = 0;
+    for (const ev of solved) {
+      if (ev.ts && ev.ts.slice(0, 10) === todayStr) {
+        if (ev.questionId) todaySolvedSet.add(ev.questionId);
+        else todaySolvedCount++;
+      }
+    }
+    const usedToday = Math.max(todaySolvedSet.size, todaySolvedCount);
+
+    // Individual student feature usage percentage breakdown across all 7 features
+    const featureAgg = new Map<string, { count: number; correct: number; knownCorrect: number }>();
+    for (const fk of ALL_FEATURE_KEYS) {
+      featureAgg.set(fk, { count: 0, correct: 0, knownCorrect: 0 });
+    }
+    for (const ev of solved) {
+      const bucket = featureAgg.get(ev.feature) ?? { count: 0, correct: 0, knownCorrect: 0 };
+      bucket.count++;
+      if (ev.isCorrect !== null) {
+        bucket.knownCorrect++;
+        if (ev.isCorrect) bucket.correct++;
+      }
+      featureAgg.set(ev.feature, bucket);
+    }
+
+    const featureUsage = ALL_FEATURE_KEYS.map((fk) => {
+      const st = featureAgg.get(fk)!;
+      const metaInfo = FEATURE_META[fk];
+      return {
+        feature: fk,
+        label: metaInfo.label,
+        color: metaInfo.color,
+        badge: metaInfo.badge,
+        count: st.count,
+        pct: totalAttempts > 0 ? Math.round((st.count / totalAttempts) * 100) : 0,
+        correct: st.correct,
+        accuracy: st.knownCorrect > 0 ? Math.round((st.correct / st.knownCorrect) * 100) : null,
+      };
+    }).sort((a, b) => b.count - a.count);
+
+    // Test scores & summary
+    const enrichedTests = tests.map((t) => {
+      const isPyq = Boolean(t.config?.isPyq);
+      const score = typeof t.score === "number" ? t.score : null;
+      const maxScore = typeof t.max_score === "number" ? t.max_score : null;
+      const pct =
+        score !== null && maxScore !== null && maxScore > 0
+          ? Math.round((score / maxScore) * 100)
+          : null;
+      return {
+        id: t.id,
+        title: t.title || (isPyq ? "Mock Test (PYQ)" : "Custom Test"),
+        type: isPyq ? ("mock_test" as const) : ("custom_test" as const),
+        typeLabel: isPyq ? "Mock Test (PYQ)" : "Custom Test",
+        status: t.status ?? "created",
+        score,
+        maxScore,
+        pct,
+        correctCount: typeof t.correct_count === "number" ? t.correct_count : null,
+        incorrectCount: typeof t.incorrect_count === "number" ? t.incorrect_count : null,
+        unattemptedCount: typeof t.unattempted_count === "number" ? t.unattempted_count : null,
+        timeTakenSec: typeof t.time_taken_seconds === "number" ? t.time_taken_seconds : null,
+        durationSec: typeof t.duration_seconds === "number" ? t.duration_seconds : null,
+        createdAt: t.created_at,
+        submittedAt: t.submitted_at ?? null,
+      };
+    });
+
+    const scoredTests = enrichedTests.filter(
+      (t) => t.score !== null && t.maxScore !== null && t.maxScore > 0
+    );
+    const totalTestScore = scoredTests.reduce((s, t) => s + (t.score ?? 0), 0);
+    const totalTestMaxScore = scoredTests.reduce((s, t) => s + (t.maxScore ?? 0), 0);
+    const avgTestScorePct =
+      scoredTests.length > 0
+        ? Math.round(
+            scoredTests.reduce((s, t) => s + (t.pct ?? 0), 0) / scoredTests.length
+          )
+        : null;
+    const bestTest =
+      scoredTests.length > 0
+        ? [...scoredTests].sort((a, b) => (b.pct ?? -Infinity) - (a.pct ?? -Infinity))[0]
+        : null;
 
     return NextResponse.json({
       profile: {
@@ -184,16 +285,24 @@ export async function GET(
         planId: activePass?.plan_id ?? (orders.find((o) => o.status === "paid")?.plan_id ?? "free"),
         accessUntil: activePass?.access_until ?? null,
       },
+      hardLimit: {
+        enabled: Boolean(hlMeta.enabled),
+        dailyLimit: Number(hlMeta.daily_limit) || 3,
+        enabledAt: (hlMeta.enabled_at as string | null) ?? null,
+        disabledAt: (hlMeta.disabled_at as string | null) ?? null,
+        source: (hlMeta.source as string | null) ?? null,
+        usedToday,
+      },
       salePricing: {
-        basePrice: 399,
+        basePrice: BASE_PRICE,
         effectivePrice,
         saleType,
         activeCustomSale,
         welcomeSale: {
-          isActive: false,
-          expiresAt: null,
-          remainingMs: 0,
-          remainingHours: 0,
+          isActive: welcomeActive,
+          expiresAt: welcomeActive ? new Date(welcomeExpiresMs).toISOString() : null,
+          remainingMs: welcomeRemainingMs,
+          remainingHours: welcomeActive ? Number((welcomeRemainingMs / (3600 * 1000)).toFixed(1)) : 0,
         },
       },
       kpis: {
@@ -205,8 +314,21 @@ export async function GET(
         currentStreak: streak?.current_streak ?? 0,
         longestStreak: streak?.longest_streak ?? 0,
         totalTests: tests.length,
+        submittedTests: scoredTests.length,
+        avgTestScorePct,
+        totalTestScore,
+        totalTestMaxScore,
+        bestTestScore: bestTest
+          ? {
+              title: bestTest.title,
+              score: bestTest.score!,
+              maxScore: bestTest.maxScore!,
+              pct: bestTest.pct!,
+            }
+          : null,
         totalOrders: orders.length,
       },
+      featureUsage,
       recentAttempts: sortedSolved.map((a, idx) => ({
         id: idx + 1,
         questionId: a.questionId ?? "",
@@ -217,12 +339,7 @@ export async function GET(
         featureLabel: FEATURE_META[a.feature]?.label ?? a.feature,
       })),
       chapters,
-      tests: tests.map((t) => ({
-        id: t.id,
-        title: t.title || (Boolean(t.config?.isPyq) ? "Mock Test (PYQ)" : "Custom Test"),
-        status: t.status ?? "created",
-        createdAt: t.created_at,
-      })),
+      tests: enrichedTests,
       orders: orders.map((o) => ({
         id: o.id,
         planId: o.plan_id ?? "rookie_pass_yearly",

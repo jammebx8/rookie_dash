@@ -36,8 +36,12 @@ import {
   Monitor,
   Globe,
   Phone,
+  Lock,
+  Unlock,
 } from "lucide-react";
 import { AiBuddyUsageCard } from "@/app/components/AiBuddyUsageCard";
+import { HardLimitMonitorPanel } from "@/app/components/HardLimitMonitorPanel";
+import { PageDropoffPanel } from "@/app/components/PageDropoffPanel";
 import type { BuddyUsageSummary } from "@/lib/buddyUsage";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -120,6 +124,8 @@ interface LimitExceededUser {
   daysExceededCount: number;
   lastExceededDate: string;
   isPaid: boolean;
+  hardLimitEnabled?: boolean;
+  hardLimitEnabledAt?: string | null;
 }
 
 interface MetricsData {
@@ -731,6 +737,17 @@ export default function DashboardPage() {
   const [userFilter, setUserFilter] = useState<"all" | "active" | "paid" | "free" | "new">("all");
   const [phoneSearch, setPhoneSearch] = useState("");
 
+  // Hard limit quick toggle & A/B monitor state
+  const [monitorRefreshKey, setMonitorRefreshKey] = useState(0);
+  const [hardLimitBusyUid, setHardLimitBusyUid] = useState<string | null>(null);
+  const [hardLimitPrompt, setHardLimitPrompt] = useState<{
+    userId: string;
+    name: string;
+    enable: boolean;
+  } | null>(null);
+  const [hardLimitPw, setHardLimitPw] = useState("");
+  const [hardLimitErr, setHardLimitErr] = useState<string | null>(null);
+
   const fetchRetention = useCallback(async (intv = retentionInterval, seg = retentionSegment) => {
     setRetentionLoading(true);
     try {
@@ -763,6 +780,7 @@ export default function DashboardPage() {
       setEngagement(e);
       setRetention(r);
       setAllUsers(u?.users ?? []);
+      setMonitorRefreshKey((k) => k + 1);
       setLastRefresh(new Date());
     } catch (err) {
       console.error(err);
@@ -771,6 +789,69 @@ export default function DashboardPage() {
       setRefreshing(false);
     }
   }, [retentionInterval, retentionSegment]);
+
+  const handleToggleHardLimit = async (
+    userId: string,
+    name: string,
+    enable: boolean,
+    pwOverride?: string
+  ) => {
+    let savedPw = "";
+    try {
+      savedPw = sessionStorage.getItem("rookie_dash_admin_pw") || "";
+    } catch {}
+    const pw = (pwOverride ?? hardLimitPw).trim() || savedPw;
+    if (!pw) {
+      setHardLimitErr(null);
+      setHardLimitPrompt({ userId, name, enable });
+      return;
+    }
+    setHardLimitBusyUid(userId);
+    setHardLimitErr(null);
+    try {
+      const res = await fetch("/api/hard-limit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          userId,
+          enable,
+          dailyLimit: 3,
+          source: "exceeded_list",
+          adminPassword: pw,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        if (res.status === 401) {
+          try { sessionStorage.removeItem("rookie_dash_admin_pw"); } catch {}
+          setHardLimitPrompt({ userId, name, enable });
+        }
+        setHardLimitErr(json.error || "Failed to update hard limit");
+      } else {
+        try { sessionStorage.setItem("rookie_dash_admin_pw", pw); } catch {}
+        setHardLimitPrompt(null);
+        // Optimistically update local exceeded list + refresh monitor
+        setMetrics((prev) =>
+          prev?.limitExceededUsers
+            ? {
+                ...prev,
+                limitExceededUsers: {
+                  ...prev.limitExceededUsers,
+                  users: prev.limitExceededUsers.users.map((u) =>
+                    u.userId === userId ? { ...u, hardLimitEnabled: enable } : u
+                  ),
+                },
+              }
+            : prev
+        );
+        setMonitorRefreshKey((k) => k + 1);
+      }
+    } catch (err) {
+      setHardLimitErr(String(err));
+    } finally {
+      setHardLimitBusyUid(null);
+    }
+  };
 
   useEffect(() => {
     fetchAll();
@@ -1457,6 +1538,9 @@ export default function DashboardPage() {
           </div>
         </div>
 
+        {/* ── Row 5b: Page-wise Exit, Bounce & Never-Returned Analytics ── */}
+        <PageDropoffPanel />
+
         {/* ── Row 3: Cohort Retention with Interval & Segment Switches (Item 4) ── */}
         <div className="bg-white dark:bg-[#1b1e22] rounded-[16px] border border-[#ecebe8] dark:border-white/10 shadow-[0_1px_3px_rgba(0,0,0,0.04)] overflow-hidden">
           <div className="px-5 pt-5 pb-4 border-b border-[#ecebe8] dark:border-white/10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
@@ -1632,7 +1716,8 @@ export default function DashboardPage() {
                     <th className="py-2.5 px-3 text-center">Max Qs in 1 Day</th>
                     <th className="py-2.5 px-3 text-center">Total Qs Solved</th>
                     <th className="py-2.5 px-3 text-center">Days Limit Exceeded</th>
-                    <th className="py-2.5 px-5 text-right">Last Exceeded</th>
+                    <th className="py-2.5 px-3 text-center">Last Exceeded</th>
+                    <th className="py-2.5 px-5 text-right">Hard Limit (3 Q/day)</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#ecebe8] dark:divide-white/10">
@@ -1650,9 +1735,16 @@ export default function DashboardPage() {
                         </div>
                       </td>
                       <td className="py-3 px-3">
-                        <span className={`inline-flex items-center px-2 py-0.5 rounded-full font-bold text-[10px] ${u.isPaid ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/40" : "bg-[#f1f1ef] text-[#475569] dark:bg-white/10 dark:text-[#cbd5e1]"}`}>
-                          {u.isPaid ? "Paid Pass" : "Free User"}
-                        </span>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full font-bold text-[10px] ${u.isPaid ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/40" : "bg-[#f1f1ef] text-[#475569] dark:bg-white/10 dark:text-[#cbd5e1]"}`}>
+                            {u.isPaid ? "Paid Pass" : "Free User"}
+                          </span>
+                          {u.hardLimitEnabled && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold text-[10px] bg-amber-100 text-amber-800 border border-amber-300 dark:bg-amber-950/70 dark:text-amber-300 dark:border-amber-800/50">
+                              <Lock size={9} /> Hard Cap
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3 px-3 text-center font-bold text-[#0f172a] dark:text-[#ffffff] text-sm">
                         {u.maxInSingleDay}
@@ -1663,8 +1755,33 @@ export default function DashboardPage() {
                       <td className="py-3 px-3 text-center font-bold text-[#1F75FE] dark:text-sky-400">
                         {u.daysExceededCount} {u.daysExceededCount === 1 ? "day" : "days"}
                       </td>
-                      <td className="py-3 px-5 text-right text-[#64748b] dark:text-[#94a3b8]">
+                      <td className="py-3 px-3 text-center text-[#64748b] dark:text-[#94a3b8]">
                         {u.lastExceededDate}
+                      </td>
+                      <td className="py-3 px-5 text-right whitespace-nowrap">
+                        {u.isPaid ? (
+                          <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">Paid</span>
+                        ) : u.hardLimitEnabled ? (
+                          <button
+                            type="button"
+                            disabled={hardLimitBusyUid === u.userId}
+                            onClick={() => handleToggleHardLimit(u.userId, u.name, false)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] border border-[#ecebe8] dark:border-white/15 bg-white dark:bg-white/5 hover:bg-[#f1f1ef] text-[11px] font-semibold text-[#475569] dark:text-[#cbd5e1] transition disabled:opacity-50"
+                          >
+                            <Unlock size={11} />
+                            {hardLimitBusyUid === u.userId ? "Updating…" : "Remove Limit"}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={hardLimitBusyUid === u.userId}
+                            onClick={() => handleToggleHardLimit(u.userId, u.name, true)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold shadow-sm transition disabled:opacity-50"
+                          >
+                            <Lock size={11} />
+                            {hardLimitBusyUid === u.userId ? "Applying…" : "Put on Hard Limit"}
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -1673,6 +1790,12 @@ export default function DashboardPage() {
             </div>
           )}
         </div>
+
+        {/* ── Row 5c: Hard Limit A/B Experiment Monitor Panel ── */}
+        <HardLimitMonitorPanel
+          refreshSignal={monitorRefreshKey}
+          onToggleHardLimit={(uid, name, enable) => handleToggleHardLimit(uid, name, enable)}
+        />
 
         {/* ── Row 6: Multiple Checkout Openers (Item 3) ── */}
         <div className="bg-white dark:bg-[#1b1e22] rounded-[16px] border border-[#ecebe8] dark:border-white/10 shadow-[0_1px_3px_rgba(0,0,0,0.04)] overflow-hidden">
@@ -2281,6 +2404,64 @@ export default function DashboardPage() {
         </footer>
 
       </main>
+
+      {/* ── Hard Limit Admin Password Prompt Modal ── */}
+      {hardLimitPrompt && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-[#1b1e22] rounded-[16px] max-w-sm w-full p-5 shadow-2xl border border-[#ecebe8] dark:border-white/10 space-y-3">
+            <h3 className="text-sm font-bold text-[#0f172a] dark:text-white flex items-center gap-2">
+              <Lock size={15} className="text-amber-600" />
+              {hardLimitPrompt.enable ? "Put Student on 3 Q/Day Hard Limit" : "Remove Hard Limit"}
+            </h3>
+            <p className="text-xs text-[#64748b] dark:text-[#94a3b8]">
+              {hardLimitPrompt.enable
+                ? `Add ${hardLimitPrompt.name} to the 3 Q/day hard-limit A/B group? Password is remembered for this browser session.`
+                : `Remove ${hardLimitPrompt.name} from the 3 Q/day hard-limit group?`}
+            </p>
+            {hardLimitErr && (
+              <p className="text-xs font-semibold text-rose-600 dark:text-rose-400">{hardLimitErr}</p>
+            )}
+            <div>
+              <label className="text-xs font-semibold text-[#0f172a] dark:text-white block mb-1">Admin Password</label>
+              <input
+                type="password"
+                value={hardLimitPw}
+                onChange={(e) => setHardLimitPw(e.target.value)}
+                placeholder="Enter admin password"
+                className="w-full px-3 py-2 rounded-[8px] border border-[#ecebe8] dark:border-white/10 bg-[#f8f8f7] dark:bg-white/5 text-xs text-[#0f172a] dark:text-white font-mono"
+              />
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#ecebe8] dark:border-white/10">
+              <button
+                type="button"
+                onClick={() => setHardLimitPrompt(null)}
+                className="px-3 py-1.5 rounded-[8px] text-xs font-medium text-[#64748b] hover:bg-[#f1f1ef] dark:text-[#cbd5e1] dark:hover:bg-white/10 transition"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!hardLimitPw.trim() || hardLimitBusyUid === hardLimitPrompt.userId}
+                onClick={() =>
+                  handleToggleHardLimit(
+                    hardLimitPrompt.userId,
+                    hardLimitPrompt.name,
+                    hardLimitPrompt.enable,
+                    hardLimitPw
+                  )
+                }
+                className="px-3.5 py-1.5 rounded-[8px] bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-bold transition"
+              >
+                {hardLimitBusyUid === hardLimitPrompt.userId
+                  ? "Saving…"
+                  : hardLimitPrompt.enable
+                  ? "Enable Hard Limit"
+                  : "Remove Limit"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

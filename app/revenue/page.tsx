@@ -1028,9 +1028,13 @@ export default function RevenuePage() {
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] font-bold text-[10px] bg-[#fff1f4] text-[#ff4f7b] dark:bg-rose-950/70 dark:text-rose-300">
                               <Sparkles size={10} /> ₹{u.currentPrice} ({u.saleHoursLeft}h left)
                             </span>
+                          ) : u.saleType === "welcome" ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] font-bold text-[10px] bg-[#e3f1ff] text-[#1d4f86] dark:bg-sky-950/70 dark:text-sky-300">
+                              <Clock size={10} /> ₹{u.currentPrice} (Welcome {u.saleHoursLeft}h)
+                            </span>
                           ) : (
                             <span className="inline-flex items-center px-2 py-0.5 rounded-[6px] font-medium text-[10px] bg-[#f1f1ef] text-[#55514e] dark:bg-white/10 dark:text-[#b6bbc5]">
-                              ₹399 (Standard Base)
+                              ₹1,999 (Standard Base)
                             </span>
                           )}
                         </div>
@@ -1155,17 +1159,24 @@ export default function RevenuePage() {
                                 </span>
                                 <span className="text-[10px] text-[#ff4f7b] dark:text-rose-400 font-medium">⚡ {u.saleHoursLeft}h left</span>
                               </div>
+                            ) : u.saleType === "welcome" ? (
+                              <div className="flex flex-col gap-0.5">
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] font-bold text-[10px] bg-[#e3f1ff] text-[#1d4f86] dark:bg-sky-950/70 dark:text-sky-300 w-fit">
+                                  <Clock size={10} /> ₹{u.currentPrice} (Welcome 24h)
+                                </span>
+                                <span className="text-[10px] text-[#1d4f86] dark:text-sky-400 font-medium">⏱️ {u.saleHoursLeft}h left</span>
+                              </div>
                             ) : (
                               <div className="flex flex-col gap-0.5">
                                 <span className="inline-flex items-center px-2 py-0.5 rounded-[6px] font-medium text-[10px] bg-[#f1f1ef] text-[#55514e] dark:bg-white/10 dark:text-[#b6bbc5] w-fit">
-                                  ₹399 (Standard Base)
+                                  ₹1,999 (Standard Base)
                                 </span>
                                 <span className="text-[10px] text-[#736d68] dark:text-[#868c97]">Standard yearly price</span>
                               </div>
                             )}
                           </td>
                           <td className="px-3 py-3">
-                            <span className="font-semibold text-[#2e2e2e] dark:text-[#f3f5fa]">₹{u.lastAmount || 399}</span>
+                            <span className="font-semibold text-[#2e2e2e] dark:text-[#f3f5fa]">₹{u.lastAmount || 1999}</span>
                             <span className="block text-[10px] text-[#736d68] dark:text-[#868c97] font-mono truncate max-w-[150px]">
                               {u.planId}
                             </span>

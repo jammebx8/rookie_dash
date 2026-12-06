@@ -41,6 +41,7 @@ export function AiQuickDrawer() {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const idCounterRef = useRef(0);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -83,7 +84,7 @@ export function AiQuickDrawer() {
     if (!text || sending) return;
 
     const userMsg: DrawerMsg = {
-      id: `du-${Date.now()}`,
+      id: `du-${++idCounterRef.current}`,
       role: "user",
       content: text,
     };
@@ -109,7 +110,7 @@ export function AiQuickDrawer() {
       setMessages((prev) => [
         ...prev,
         {
-          id: `da-${Date.now()}`,
+          id: `da-${++idCounterRef.current}`,
           role: "assistant",
           content: data.reply || "No response generated.",
           toolCount: Array.isArray(data.toolTraces) ? data.toolTraces.length : 0,

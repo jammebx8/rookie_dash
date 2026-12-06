@@ -24,6 +24,10 @@ import {
   AlertCircle,
   RefreshCw,
   Phone,
+  Lock,
+  Unlock,
+  BarChart2,
+  ShieldAlert,
 } from "lucide-react";
 
 interface UserDetailData {
@@ -44,6 +48,14 @@ interface UserDetailData {
     planId: string;
     accessUntil: string | null;
   };
+  hardLimit?: {
+    enabled: boolean;
+    dailyLimit: number;
+    enabledAt: string | null;
+    disabledAt: string | null;
+    source: string | null;
+    usedToday: number;
+  };
   salePricing?: {
     basePrice: number;
     effectivePrice: number;
@@ -58,7 +70,7 @@ interface UserDetailData {
     } | null;
     welcomeSale: {
       isActive: boolean;
-      expiresAt: string;
+      expiresAt: string | null;
       remainingMs: number;
       remainingHours: number;
     };
@@ -72,8 +84,28 @@ interface UserDetailData {
     currentStreak: number;
     longestStreak: number;
     totalTests: number;
+    submittedTests?: number;
+    avgTestScorePct?: number | null;
+    totalTestScore?: number;
+    totalTestMaxScore?: number;
+    bestTestScore?: {
+      title: string;
+      score: number;
+      maxScore: number;
+      pct: number;
+    } | null;
     totalOrders: number;
   };
+  featureUsage?: {
+    feature: string;
+    label: string;
+    color: string;
+    badge: string;
+    count: number;
+    pct: number;
+    correct: number;
+    accuracy: number | null;
+  }[];
   recentAttempts: {
     id: number;
     questionId: string;
@@ -94,8 +126,19 @@ interface UserDetailData {
   tests: {
     id: string;
     title: string;
+    type?: "mock_test" | "custom_test";
+    typeLabel?: string;
     status: string;
+    score?: number | null;
+    maxScore?: number | null;
+    pct?: number | null;
+    correctCount?: number | null;
+    incorrectCount?: number | null;
+    unattemptedCount?: number | null;
+    timeTakenSec?: number | null;
+    durationSec?: number | null;
     createdAt: string;
+    submittedAt?: string | null;
   }[];
   orders: {
     id: string;
@@ -143,12 +186,17 @@ export default function UserProfilePage({
   // Custom sale management states
   const [showSaleModal, setShowSaleModal] = useState(false);
   const [showCancelModal, setShowCancelModal] = useState(false);
-  const [customPrice, setCustomPrice] = useState("399");
+  const [customPrice, setCustomPrice] = useState("999");
   const [durationHours, setDurationHours] = useState("24");
   const [customReason, setCustomReason] = useState("");
   const [adminPassword, setAdminPassword] = useState("");
   const [submittingSale, setSubmittingSale] = useState(false);
   const [saleMessage, setSaleMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
+
+  // Hard limit (3 Q/day A/B experiment) states
+  const [showHardLimitModal, setShowHardLimitModal] = useState(false);
+  const [submittingHardLimit, setSubmittingHardLimit] = useState(false);
+  const [hardLimitMessage, setHardLimitMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   const reloadUser = async () => {
     try {
@@ -219,7 +267,7 @@ export default function UserProfilePage({
       } else {
         setSaleMessage({
           type: "success",
-          text: "Custom sale cancelled. Pricing has reverted to standard base price (₹399).",
+          text: "Custom sale cancelled. Pricing has reverted to standard base price (₹1,999).",
         });
         setShowCancelModal(false);
         setAdminPassword("");
@@ -229,6 +277,56 @@ export default function UserProfilePage({
       setSaleMessage({ type: "error", text: String(err) });
     } finally {
       setSubmittingSale(false);
+    }
+  };
+
+  const handleToggleHardLimit = async (enable: boolean, passwordOverride?: string) => {
+    let savedPw = "";
+    try {
+      savedPw = sessionStorage.getItem("rookie_dash_admin_pw") || "";
+    } catch {}
+    const pw = (passwordOverride ?? adminPassword ?? savedPw).trim() || savedPw;
+    if (!pw) {
+      setShowHardLimitModal(true);
+      setHardLimitMessage(null);
+      return;
+    }
+    setSubmittingHardLimit(true);
+    setHardLimitMessage(null);
+    try {
+      const res = await fetch("/api/hard-limit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          userId: id,
+          enable,
+          dailyLimit: 3,
+          source: "profile",
+          adminPassword: pw,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        if (res.status === 401) {
+          try { sessionStorage.removeItem("rookie_dash_admin_pw"); } catch {}
+          setShowHardLimitModal(true);
+        }
+        setHardLimitMessage({ type: "error", text: json.error || "Failed to update hard limit" });
+      } else {
+        try { sessionStorage.setItem("rookie_dash_admin_pw", pw); } catch {}
+        setShowHardLimitModal(false);
+        setHardLimitMessage({
+          type: "success",
+          text: enable
+            ? "3 Q/day Hard Limit enabled for this student across all features (shows Rookie Pass modal when limit is hit)."
+            : "Hard Limit disabled. Student reverted to standard free behavior.",
+        });
+        await reloadUser();
+      }
+    } catch (err) {
+      setHardLimitMessage({ type: "error", text: String(err) });
+    } finally {
+      setSubmittingHardLimit(false);
     }
   };
 
@@ -377,9 +475,14 @@ export default function UserProfilePage({
                       <Sparkles size={11} className="text-[#ff4f7b]" />
                       Custom Sale Active · ₹{data.salePricing.activeCustomSale.customPrice}
                     </span>
+                  ) : data.salePricing?.welcomeSale?.isActive ? (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-[6px] text-xs font-bold bg-[#e3f1ff] text-[#1d4f86] border border-[#c9e5ff] dark:bg-sky-950/70 dark:text-sky-300 dark:border-sky-800/40">
+                      <Clock size={11} />
+                      Welcome Sale · ₹999 ({data.salePricing.welcomeSale.remainingHours}h left)
+                    </span>
                   ) : (
                     <span className="inline-flex items-center px-2.5 py-0.5 rounded-[6px] text-xs font-semibold bg-[#f1f1ef] text-[#55514e] border border-[#ecebe8] dark:bg-white/10 dark:text-[#b6bbc5] dark:border-white/10">
-                      Base Price · ₹399
+                      Base Price · ₹1,999
                     </span>
                   )}
                 </div>
@@ -387,8 +490,8 @@ export default function UserProfilePage({
                 <div className="text-xs text-[#55514e] dark:text-[#b6bbc5] mt-1 space-y-0.5">
                   <p>
                     Effective price on platform &amp; Razorpay checkout:{" "}
-                    <strong className="text-[#2e2e2e] dark:text-[#f3f5fa] font-bold text-sm">₹{data.salePricing?.effectivePrice ?? 399}</strong>
-                    <span className="text-[#736d68] dark:text-[#868c97] ml-1">/ year (Base: ₹399)</span>
+                    <strong className="text-[#2e2e2e] dark:text-[#f3f5fa] font-bold text-sm">₹{(data.salePricing?.effectivePrice ?? 1999).toLocaleString("en-IN")}</strong>
+                    <span className="text-[#736d68] dark:text-[#868c97] ml-1">/ year (Base: ₹1,999)</span>
                   </p>
 
                   {data.salePricing?.activeCustomSale ? (
@@ -405,9 +508,13 @@ export default function UserProfilePage({
                         minute: "2-digit",
                       })}) · <em>&quot;{data.salePricing.activeCustomSale.reason}&quot;</em>
                     </p>
+                  ) : data.salePricing?.welcomeSale?.isActive ? (
+                    <p className="text-[#1d4f86] dark:text-sky-400 font-medium">
+                      24-hour new signup welcome discount (₹999 / year). Reverts to ₹1,999 automatically.
+                    </p>
                   ) : (
                     <p className="text-[#736d68] dark:text-[#868c97]">
-                      Standard annual Rookie Pass price of ₹399 / year.
+                      Standard annual Rookie Pass price of ₹1,999 / year.
                     </p>
                   )}
                 </div>
@@ -449,6 +556,94 @@ export default function UserProfilePage({
             >
               <span>{saleMessage.text}</span>
               <button onClick={() => setSaleMessage(null)} className="text-[#736d68] hover:text-[#2e2e2e] dark:hover:text-white font-bold ml-2">
+                ✕
+              </button>
+            </div>
+          )}
+        </section>
+
+        {/* ── 3 Q/day Hard Limit (A/B Experiment Control) ── */}
+        <section className={`${CARD} p-6 ${data.hardLimit?.enabled ? "border-amber-300 dark:border-amber-700/60 bg-gradient-to-br from-amber-50/50 via-white to-rose-50/30 dark:from-amber-950/20 dark:via-[#1b1e22] dark:to-rose-950/10" : ""}`}>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <div className={`w-10 h-10 rounded-[8px] flex items-center justify-center shrink-0 shadow-sm ${data.hardLimit?.enabled ? "bg-amber-600 text-white" : "bg-[#f1f1ef] dark:bg-white/10 text-[#475569] dark:text-[#cbd5e1]"}`}>
+                {data.hardLimit?.enabled ? <Lock size={19} /> : <Unlock size={19} />}
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-base font-bold text-[#0f172a] dark:text-[#ffffff]">
+                    3 Questions/Day Hard Limit (A/B Experiment)
+                  </h2>
+                  {data.hardLimit?.enabled ? (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-[6px] text-xs font-bold bg-amber-100 text-amber-800 border border-amber-300 dark:bg-amber-950/70 dark:text-amber-300 dark:border-amber-800/50">
+                      <ShieldAlert size={11} />
+                      Hard Limit Active (3 Q/day)
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-[6px] text-xs font-semibold bg-[#f1f1ef] text-[#55514e] border border-[#ecebe8] dark:bg-white/10 dark:text-[#b6bbc5] dark:border-white/10">
+                      Not in Hard Limit Group
+                    </span>
+                  )}
+                </div>
+
+                <p className="text-xs text-[#475569] dark:text-[#cbd5e1] mt-1">
+                  {data.hardLimit?.enabled
+                    ? `Blocks viewing & solving past 3 questions/day across Question Viewer, Daily Practice, Recommendations, Mock Tests, Custom Tests & Compete 1v1 — opens Rookie Pass modal instead.`
+                    : `Standard free experience (only AI solutions lock after 3 Qs). Enable hard limit on this student to test conversion & monitor retention impact.`}
+                </p>
+
+                <div className="flex items-center gap-3 flex-wrap mt-1.5 text-[11px] text-[#64748b] dark:text-[#94a3b8]">
+                  <span>
+                    Solved today: <strong className="text-[#0f172a] dark:text-[#ffffff]">{data.hardLimit?.usedToday ?? 0} / {data.hardLimit?.dailyLimit ?? 3}</strong>
+                  </span>
+                  {data.hardLimit?.enabled && data.hardLimit?.enabledAt && (
+                    <>
+                      <span>·</span>
+                      <span>
+                        Enabled {timeAgo(data.hardLimit.enabledAt)} ({new Date(data.hardLimit.enabledAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })})
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {data.hardLimit?.enabled ? (
+                <button
+                  type="button"
+                  disabled={submittingHardLimit}
+                  onClick={() => handleToggleHardLimit(false)}
+                  className="px-4 py-2 rounded-[8px] border border-[#ecebe8] dark:border-white/15 bg-white dark:bg-white/10 hover:bg-[#f8f8f7] dark:hover:bg-white/15 text-[#0f172a] dark:text-white text-xs font-bold shadow-sm transition flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <Unlock size={14} />
+                  {submittingHardLimit ? "Updating…" : "Remove Hard Limit"}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={submittingHardLimit || pass.isPaid}
+                  onClick={() => handleToggleHardLimit(true)}
+                  title={pass.isPaid ? "Paid pass holders already have unlimited access" : "Put this student on the 3 Q/day hard limit"}
+                  className="px-4 py-2 rounded-[8px] bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-bold shadow-sm transition flex items-center gap-1.5"
+                >
+                  <Lock size={14} />
+                  {submittingHardLimit ? "Applying…" : "Put on 3 Q/Day Hard Limit"}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {hardLimitMessage && (
+            <div
+              className={`mt-3 p-3 rounded-[8px] text-xs font-medium flex items-center justify-between ${
+                hardLimitMessage.type === "success"
+                  ? "bg-[#dcf5e7] text-[#178a51] border border-[#4fc787] dark:bg-emerald-950/70 dark:text-emerald-300"
+                  : "bg-[#fff1f4] text-[#ff4f7b] border border-[#e7a39b] dark:bg-rose-950/70 dark:text-rose-300"
+              }`}
+            >
+              <span>{hardLimitMessage.text}</span>
+              <button onClick={() => setHardLimitMessage(null)} className="text-[#736d68] hover:text-[#2e2e2e] dark:hover:text-white font-bold ml-2">
                 ✕
               </button>
             </div>
@@ -499,16 +694,79 @@ export default function UserProfilePage({
           <div className={`${CARD} p-4`}>
             <div className="flex items-center gap-1.5 text-xs text-slate-500 mb-1">
               <FileText size={14} className="text-violet-500" />
-              <span>Tests Taken</span>
+              <span>Tests &amp; Avg Score</span>
             </div>
-            <p className="text-2xl font-black text-slate-900 tabular-nums">
+            <p className="text-2xl font-black text-slate-900 dark:text-white tabular-nums">
               {kpis.totalTests}
+              {kpis.avgTestScorePct !== null && kpis.avgTestScorePct !== undefined && (
+                <span className="ml-2 text-sm font-bold text-violet-600 dark:text-violet-400">
+                  ({kpis.avgTestScorePct}% avg)
+                </span>
+              )}
             </p>
             <p className="text-[11px] text-slate-400 mt-0.5">
-              {kpis.totalOrders} checkout orders started
+              {kpis.bestTestScore
+                ? `Best: ${kpis.bestTestScore.score}/${kpis.bestTestScore.maxScore} (${kpis.bestTestScore.pct}%)`
+                : `${kpis.totalOrders} checkout orders started`}
             </p>
           </div>
         </div>
+
+        {/* ── Individual Feature Usage Breakdown (%) ── */}
+        <section className={`${CARD} p-5`}>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-[#ecebe8] dark:border-white/10">
+            <div className="flex items-center gap-2">
+              <BarChart2 size={15} className="text-[#1F75FE]" />
+              <h2 className="text-sm font-bold text-[#0f172a] dark:text-[#ffffff] uppercase tracking-wide">
+                Feature Usage Share (%)
+              </h2>
+            </div>
+            <span className="text-xs text-[#64748b] dark:text-[#94a3b8]">
+              Across {kpis.totalAttempts.toLocaleString()} solved questions on Rookie.AI
+            </span>
+          </div>
+
+          {kpis.totalAttempts === 0 ? (
+            <p className="text-xs text-[#64748b] dark:text-[#94a3b8] py-6 text-center">No feature usage recorded yet</p>
+          ) : (
+            <div className="pt-4 space-y-4">
+              {/* Segmented distribution bar */}
+              <div className="h-3 w-full rounded-full overflow-hidden bg-[#f1f1ef] dark:bg-white/10 flex">
+                {(data.featureUsage ?? []).filter((f) => f.count > 0).map((f) => (
+                  <div
+                    key={f.feature}
+                    className={`${f.color} h-full transition-all duration-500`}
+                    style={{ width: `${Math.max(f.pct, 2)}%` }}
+                    title={`${f.label}: ${f.count} (${f.pct}%)`}
+                  />
+                ))}
+              </div>
+
+              {/* Per-feature rows */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {(data.featureUsage ?? []).map((f) => (
+                  <div key={f.feature} className="rounded-xl border border-[#ecebe8] dark:border-white/10 p-3 bg-[#f8f8f7]/60 dark:bg-white/[0.02]">
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <span className={`inline-flex items-center px-2 py-0.5 rounded-[6px] text-[11px] font-bold border ${f.badge}`}>
+                        {f.label}
+                      </span>
+                      <span className="text-sm font-black text-[#0f172a] dark:text-[#ffffff] tabular-nums">
+                        {f.pct}%
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-[#ecebe8] dark:bg-white/10 overflow-hidden mb-1.5">
+                      <div className={`h-full rounded-full ${f.color}`} style={{ width: `${f.pct}%` }} />
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] text-[#64748b] dark:text-[#94a3b8]">
+                      <span><strong className="text-[#0f172a] dark:text-white">{f.count}</strong> Qs solved</span>
+                      <span>{f.accuracy !== null ? `${f.accuracy}% accuracy` : "—"}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
 
         {/* ── Chapters Practiced ── */}
         <section className={`${CARD} overflow-hidden`}>
@@ -621,29 +879,78 @@ export default function UserProfilePage({
         {/* ── Custom Tests & Orders ── */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
 
-          {/* Custom Tests */}
+          {/* Tests Taken & Scores */}
           <section className={`${CARD} overflow-hidden`}>
-            <div className="px-5 pt-5 pb-3 border-b border-slate-100 flex items-center gap-2">
-              <FileText size={15} className="text-violet-500" />
-              <h2 className="text-sm font-semibold text-slate-800 uppercase tracking-wide">
-                Custom Tests ({tests.length})
-              </h2>
+            <div className="px-5 pt-5 pb-3 border-b border-[#ecebe8] dark:border-white/10 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <FileText size={15} className="text-violet-500" />
+                <h2 className="text-sm font-bold text-[#0f172a] dark:text-[#ffffff] uppercase tracking-wide">
+                  Tests Taken &amp; Scores ({tests.length})
+                </h2>
+              </div>
+              {kpis.avgTestScorePct !== null && kpis.avgTestScorePct !== undefined && (
+                <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-violet-50 text-violet-700 dark:bg-violet-950/70 dark:text-violet-300">
+                  Avg {kpis.avgTestScorePct}%
+                </span>
+              )}
             </div>
             {tests.length === 0 ? (
-              <p className="text-xs text-slate-400 py-6 text-center">No custom tests taken</p>
+              <p className="text-xs text-slate-400 py-6 text-center">No tests taken yet</p>
             ) : (
-              <div className="divide-y divide-slate-100 max-h-60 overflow-y-auto">
-                {tests.map((t) => (
-                  <div key={t.id} className="p-3 px-5 flex items-center justify-between text-xs">
-                    <div>
-                      <p className="font-semibold text-slate-800">{t.title}</p>
-                      <p className="text-[11px] text-slate-400">{timeAgo(t.createdAt)}</p>
+              <div className="divide-y divide-[#ecebe8] dark:divide-white/10 max-h-80 overflow-y-auto">
+                {tests.map((t) => {
+                  const hasScore = t.score !== null && t.score !== undefined && t.maxScore !== null && t.maxScore !== undefined && t.maxScore > 0;
+                  const pctTone =
+                    t.pct === null || t.pct === undefined
+                      ? "bg-slate-100 text-slate-700 dark:bg-white/10 dark:text-slate-300"
+                      : t.pct >= 60
+                      ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300"
+                      : t.pct >= 30
+                      ? "bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300"
+                      : "bg-rose-100 text-rose-800 dark:bg-rose-950/70 dark:text-rose-300";
+                  return (
+                    <div key={t.id} className="p-3.5 px-5 flex items-center justify-between gap-3 text-xs">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <p className="font-bold text-[#0f172a] dark:text-[#ffffff] truncate">{t.title}</p>
+                          <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${t.type === "mock_test" ? "bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300" : "bg-violet-50 text-violet-700 dark:bg-violet-950/60 dark:text-violet-300"}`}>
+                            {t.typeLabel ?? "Test"}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 flex-wrap text-[11px] text-[#64748b] dark:text-[#94a3b8] mt-0.5">
+                          <span>{timeAgo(t.submittedAt || t.createdAt)}</span>
+                          {t.correctCount !== null && t.correctCount !== undefined && (
+                            <span>· {t.correctCount}✓ {t.incorrectCount ?? 0}✗ {t.unattemptedCount ?? 0}—</span>
+                          )}
+                          {t.timeTakenSec ? (
+                            <span>· {Math.round(t.timeTakenSec / 60)}m</span>
+                          ) : null}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {hasScore ? (
+                          <div className="text-right">
+                            <span className="font-black text-sm text-[#0f172a] dark:text-[#ffffff] tabular-nums">
+                              {t.score}
+                            </span>
+                            <span className="text-[11px] text-[#64748b] dark:text-[#94a3b8] tabular-nums">
+                              {" "}/ {t.maxScore}
+                            </span>
+                            {t.pct !== null && t.pct !== undefined && (
+                              <span className={`ml-2 px-2 py-0.5 rounded-full text-[10px] font-bold tabular-nums ${pctTone}`}>
+                                {t.pct}%
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-slate-100 text-slate-700 dark:bg-white/10 dark:text-slate-300">
+                            {t.status}
+                          </span>
+                        )}
+                      </div>
                     </div>
-                    <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-slate-100 text-slate-700">
-                      {t.status}
-                    </span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>
@@ -716,13 +1023,13 @@ export default function UserProfilePage({
                     type="number"
                     value={customPrice}
                     onChange={(e) => setCustomPrice(e.target.value)}
-                    placeholder="399"
+                    placeholder="999"
                     className="w-full pl-7 pr-3 py-2 rounded-[8px] border border-[#ecebe8] dark:border-white/10 bg-[#f8f8f7] dark:bg-white/5 text-sm font-bold text-[#0f172a] dark:text-[#ffffff] focus:outline-none focus:ring-2 focus:ring-[#1F75FE]/30"
                   />
                 </div>
                 <div className="flex items-center gap-1.5 mt-2">
                   <span className="text-[11px] font-medium text-[#64748b] dark:text-[#94a3b8]">Presets:</span>
-                  {["199", "299", "399", "499"].map((p) => (
+                  {["499", "799", "999", "1499"].map((p) => (
                     <button
                       key={p}
                       type="button"
@@ -834,7 +1141,7 @@ export default function UserProfilePage({
             <div className="bg-white dark:bg-[#1b1e22] rounded-[16px] max-w-sm w-full p-5 shadow-2xl border border-[#ecebe8] dark:border-white/10 space-y-3">
               <h3 className="text-sm font-bold text-[#0f172a] dark:text-[#ffffff]">Cancel Custom Sale</h3>
               <p className="text-xs text-[#64748b] dark:text-[#94a3b8]">
-                Are you sure you want to cancel the custom discount for {profile.name}? Price will immediately revert to standard base price (₹399).
+                Are you sure you want to cancel the custom discount for {profile.name}? Price will immediately revert to standard base price (₹1,999).
               </p>
               <div>
                 <label className="text-xs font-semibold text-[#0f172a] dark:text-[#ffffff] block mb-1">Admin Password</label>
@@ -861,6 +1168,54 @@ export default function UserProfilePage({
                   className="px-3.5 py-1.5 rounded-[8px] bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-bold transition"
                 >
                   {submittingSale ? "Cancelling…" : "Confirm Cancel"}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ── Hard Limit Admin Password Modal ── */}
+        {showHardLimitModal && (
+          <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-white dark:bg-[#1b1e22] rounded-[16px] max-w-sm w-full p-5 shadow-2xl border border-[#ecebe8] dark:border-white/10 space-y-3">
+              <h3 className="text-sm font-bold text-[#0f172a] dark:text-[#ffffff] flex items-center gap-2">
+                <Lock size={15} className="text-amber-600" />
+                {data.hardLimit?.enabled ? "Remove 3 Q/Day Hard Limit" : "Enable 3 Q/Day Hard Limit"}
+              </h3>
+              <p className="text-xs text-[#64748b] dark:text-[#94a3b8]">
+                {data.hardLimit?.enabled
+                  ? `Remove ${profile.name} from the 3 Q/day hard limit experiment group?`
+                  : `Put ${profile.name} into the 3 Q/day hard limit A/B test group? They will see the Rookie Pass modal when attempting > 3 questions/day across all features.`}
+              </p>
+              <div>
+                <label className="text-xs font-semibold text-[#0f172a] dark:text-[#ffffff] block mb-1">Admin Password</label>
+                <input
+                  type="password"
+                  value={adminPassword}
+                  onChange={(e) => setAdminPassword(e.target.value)}
+                  placeholder="Enter admin password"
+                  className="w-full px-3 py-2 rounded-[8px] border border-[#ecebe8] dark:border-white/10 bg-[#f8f8f7] dark:bg-white/5 text-xs text-[#0f172a] dark:text-[#ffffff] font-mono"
+                />
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#ecebe8] dark:border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setShowHardLimitModal(false)}
+                  className="px-3 py-1.5 rounded-[8px] text-xs font-medium text-[#64748b] hover:bg-[#f1f1ef] dark:text-[#cbd5e1] dark:hover:bg-white/10 transition"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleToggleHardLimit(!data.hardLimit?.enabled, adminPassword)}
+                  disabled={submittingHardLimit || !adminPassword.trim()}
+                  className="px-3.5 py-1.5 rounded-[8px] bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-bold transition"
+                >
+                  {submittingHardLimit
+                    ? "Saving…"
+                    : data.hardLimit?.enabled
+                    ? "Remove Hard Limit"
+                    : "Confirm Hard Limit"}
                 </button>
               </div>
             </div>
