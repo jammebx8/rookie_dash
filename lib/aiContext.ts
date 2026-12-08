@@ -9,61 +9,22 @@ import {
 } from "@/lib/activity";
 
 export const PLATFORM_AND_SCHEMA_CONTEXT = `
-# ROOKIE.AI PLATFORM & DATABASE CONTEXT
-
-## 1. What Rookie.AI Is
-- **Product**: Rookie (rookieai.vercel.app) is a web platform for Indian students preparing for **JEE Main, JEE Advanced, NEET, MHT CET, and BITSAT**.
-- **Audience**: Class 11, Class 12, and Droppers across India. Predominantly mobile-first, late-night study habits, familiar with OMR sheets, coaching culture (Kota), and Hinglish.
-- **Core Value Prop**: 10,000+ Previous Year Questions (PYQs, 2013–2026) with Hinglish AI "study buddy" solutions, adaptive practice, timed custom tests, full-length PYQ mocks, 1v1 live academic battles, streaks, Rookie Coins, XP, and a leaderboard.
-
-## 2. Monetization, Pricing & Paywall Architecture
-- **Free Tier**:
-  - Shared Daily Limit: **3 free AI solutions / similar questions per day** total across Question Viewer, Daily Practice, Adaptive Practice, Bookmarks, and Similar Questions.
-  - Custom Tests: Paid feature (Rookie Pass required).
-  - PYQ Mock Tests: **1 free PYQ shift** unlocked (\`FREE_SHIFT\`).
-- **Paid Plan ("Rookie Pass")**:
-  - \`rookie_pass_yearly\` in \`public.plans\`: **₹1,999 / year** (365 days), with a **₹999 / year** 24-hour welcome discount on signup, paid via Razorpay checkout.
-  - **Custom Sales**: Admins can grant time-limited personalized discounts (\`user_custom_sales\` table and \`auth.users.app_metadata.custom_sale\`) to recover abandoned checkouts or nudge high-intent users.
-  - **Manual Pass Grants**: Admins can grant passes directly via \`/grant-pass\` (writes to \`public.entitlements\`).
-- **Checkout Funnel**:
-  - Every time a user opens Razorpay checkout, a row is inserted into \`public.orders\` with \`status = 'created'\`.
-  - When Razorpay confirms payment via webhook, \`grant_access()\` marks \`orders.status = 'paid'\`, sets \`paid_at\`, and upserts/extends \`public.entitlements.access_until\`.
-  - Therefore: \`orders\` rows = checkout starts; \`orders\` with \`status='paid'\` = successful payments; users with >1 \`orders\` row and \`status != 'paid'\` = **multi-checkout abandoners** (very high purchase intent, friction at payment/price).
-
-## 3. All 7 Product Features & How They Work
-1. **\`daily_practice\` (Daily Practice)**: 5-question personalized daily habit set on the Home screen. Tracks \`daily_practice_started\`, \`daily_practice_completed\`, \`question_answered\`.
-2. **\`question_viewer\` (Question Viewer)**: Browse PYQs by subject & chapter (\`jee_mains\` / \`jee_adv\`). Tracks \`user_activity\`, \`user_recent_session\`, \`attempts\`, and \`analytics_events\` (\`question_opened\`, \`question_answered\`, \`solution_viewed\`, \`solution_read\` with \`duration_ms\`, \`equation_hint_used\`).
-3. **\`similar\` (Similar Questions)**: Vector-matched questions shown below each question in Question Viewer using pgvector cosine similarity (\`match_jee_mains\`). Tracked in \`analytics_events\` with \`feature='similar'\`.
-4. **\`practice\` (Adaptive Practice / Recommendation)**: Adaptive feed driven by \`student_ability_vector\` (384-dim \`all-MiniLM-L6-v2\` centroid of right/wrong embeddings), question difficulty (\`option_a_percent\`..\`option_d_percent\`), and weekly \`survey_responses\`. Writes to \`attempts\`, \`user_xp\`, \`users.rookieCoinsEarned\`, and \`analytics_events\` (\`feature='practice'\` or \`'recommendation'\`).
-5. **\`custom_test\` (Custom Tests)**: Timed tests built by year/subject/chapter via \`build_test_question_ids()\`. Stored in \`test_attempts\` (\`config.isPyq\` falsy) and \`test_answers\`. Funnels tracked via \`test_created\`, \`test_started\`, \`test_completed\`, \`test_abandoned\`.
-6. **\`mock_test\` (Mock Tests PYQ)**: Full-length previous-year shift mocks stored in \`test_attempts\` (\`config.isPyq === true\`) and \`test_answers\`.
-7. **\`compete\` (Compete 1v1 Battle)**: Real-time 1v1 academic battle with Elo rating and Rookie Coins. Tracked via \`analytics_events\`: \`compete_button_clicked\`, \`compete_matchmaking_started\`, \`compete_match_made\`, \`compete_match_started\`, \`compete_match_completed\`, \`compete_question_answered\`, \`compete_rematch_clicked\`.
-
-## 4. Complete Supabase Database Schema
-- **\`auth.users\`**: Supabase Auth accounts (\`id\`, \`email\`, \`phone\`, \`created_at\`, \`last_sign_in_at\`, \`user_metadata\`, \`app_metadata\`). Note: A user in \`auth.users\` who has NO row in \`public.users\` dropped off before completing onboarding!
-- **\`public.users\`**: Student profile (\`id\`, \`name\`, \`email\`, \`phone\`, \`cl\` [Class: 11/12/Dropper], \`exam\` [JEE Main/JEE Advanced/NEET/etc.], \`avatar_url\`, \`rookieCoinsEarned\`, \`created_at\`).
-- **\`public.plans\`**: Pass plans (\`id\`, \`display_name\`, \`price_paise\`, \`duration_days\`, \`currency\`, \`active\`).
-- **\`public.orders\`**: Checkout & payment log (\`id\`, \`user_id\`, \`plan_id\`, \`razorpay_order_id\`, \`razorpay_payment_id\`, \`amount\` [paise], \`status\` ['created'|'paid'|'failed'], \`paid_at\`, \`created_at\`).
-- **\`public.entitlements\`**: Active pass access (\`user_id\`, \`plan_id\`, \`access_until\`, \`granted_at\`).
-- **\`public.user_custom_sales\`**: Targeted discount offers (\`id\`, \`user_id\`, \`plan_id\`, \`custom_price_paise\`, \`starts_at\`, \`expires_at\`, \`duration_hours\`, \`reason\`, \`is_active\`).
-- **\`public.analytics_events\`**: Granular event stream (\`id\`, \`student_id\`, \`session_id\`, \`event_name\`, \`ts\`, \`question_id\`, \`test_id\`, \`feature\`, \`subject\`, \`chapter\`, \`difficulty\`, \`duration_ms\`, \`metadata\` jsonb). Passive events = \`website_visit\`, \`page_view\`, \`session_started\`, \`session_ended\`. Active events = everything else.
-- **\`public.attempts\`**: Question attempt log (\`id\`, \`student_id\`, \`question_id\`, \`correct\`, \`time_taken_sec\`, \`created_at\`).
-- **\`public.user_activity\`**: Question Viewer attempts (\`user_id\`, \`question_id\`, \`chapter_title\`, \`subject_name\`, \`time_spent_seconds\`, \`is_correct\`, \`answered_at\`).
-- **\`public.user_recent_session\`**: Last opened chapter per user (\`user_id\`, \`chapter_title\`, \`subject_name\`, \`updated_at\`).
-- **\`public.test_attempts\`**: Test sessions (\`id\`, \`user_id\`, \`title\`, \`config\` jsonb, \`question_ids\`, \`duration_seconds\`, \`started_at\`, \`submitted_at\`, \`expires_at\`, \`status\` ['created'|'in_progress'|'submitted'|'expired'], \`score\`, \`max_score\`, \`correct_count\`, \`incorrect_count\`, \`unattempted_count\`, \`time_taken_seconds\`, \`created_at\`).
-- **\`public.test_answers\`**: Per-question answers in tests (\`attempt_id\`, \`question_id\`, \`selected_option\`, \`q_status\` ['not_visited'|'visited'|'answered'|'marked'|'marked_answered'|'unattempted'], \`time_spent_seconds\`, \`updated_at\`).
-- **\`public.user_streaks\`**: Daily study streaks (\`user_id\`, \`current_streak\`, \`longest_streak\`).
-- **\`public.user_xp\`**: Adaptive Practice XP (\`user_id\`, \`total_xp\`, \`updated_at\`).
-- **\`public.survey_responses\`**: Weekly studied chapters survey (\`user_id\`, \`chapters\` text[], \`subjects\` text[], \`updated_at\`).
-- **\`public.bookmark_wrong_attempts\`**: Auto-bookmarked wrong attempts (\`student_id\`, \`question_id\`, \`bookmarked_at\`).
-- **\`public.jee_mains\`** & **\`public.jee_adv\`**: Question banks (\`question_id\`, \`subject\`, \`chapter\`, \`exam_shift\`, \`correct_option\`, \`option_a\`..\`option_d\`, \`option_a_percent\`..\`option_d_percent\`, AI solution columns).
-- **\`public.student_ability_vector\`**: Embedding ability centroids (\`user_id\`, \`total_attempts\`, \`wrong_attempts\`, \`right_attempts\`, \`updated_at\`).
-- **\`public.testimonials\`**: Student testimonials.
-
-## 5. Crucial Metric Definitions in rookie-dash
-- **Active User (DAU/WAU/MAU)**: Union of users with active events across ALL 7 features (\`user_activity\`, \`attempts\`, \`user_recent_session\`, \`test_attempts\`, \`test_answers\`, and non-passive \`analytics_events\`).
-- **24-Hour Drop-off Rule**: Signups under 24 hours old are excluded from "Never Returned After Signup" and "Never Returned After Using" to avoid false positives.
-- **Daily Limit Exceeded**: Free users who solved >3 questions in a single calendar day (crossing the Question Viewer 3/day solution threshold or solving heavily across features).
+# ROOKIE.AI PLATFORM & SCHEMA
+- **Product**: JEE Main/Adv, NEET, MHT CET, BITSAT prep web app (Class 11/12/Dropper, India, mobile-first, late-night IST, Hinglish AI solutions, 10k+ PYQs 2013-2026).
+- **Monetization**:
+  - Free tier: 3 shared AI solutions/similar Qs per day (Question Viewer/Daily/Adaptive/Bookmarks/Similar); Custom Tests paid; Mock Tests: 1 free PYQ shift (\`FREE_SHIFT\`).
+  - Paid (\`rookie_pass_yearly\`): ₹1,999/yr (₹999 24h welcome offer) via Razorpay. Targeted discounts in \`user_custom_sales\` & \`auth.users.app_metadata.custom_sale\`; manual grants via \`/grant-pass\` -> \`entitlements\`.
+  - Checkout funnel: Razorpay open inserts \`orders(status='created')\`; webhook \`grant_access()\` marks \`status='paid'\`, sets \`paid_at\`, upserts \`entitlements.access_until\`. >1 unpaid \`orders\` row = multi-checkout abandoner.
+- **7 Features**:
+  1. \`daily_practice\`: 5-Q daily set (\`daily_practice_started\`, \`daily_practice_completed\`, \`question_answered\`).
+  2. \`question_viewer\`: PYQs by chapter (\`user_activity\`, \`user_recent_session\`, \`attempts\`, \`analytics_events\`: \`question_opened\`, \`question_answered\`, \`solution_viewed\`, \`solution_read\` with \`duration_ms\`, \`equation_hint_used\`).
+  3. \`similar\`: pgvector cosine similar Qs (\`match_jee_mains\`, \`analytics_events.feature='similar'\`).
+  4. \`practice\`: Adaptive feed (\`student_ability_vector\` 384-dim, \`survey_responses\`, writes \`attempts\`, \`user_xp\`, \`users.rookieCoinsEarned\`, \`analytics_events.feature='practice'|'recommendation'\`).
+  5. \`custom_test\`: Timed tests (\`test_attempts\` with \`!config.isPyq\`, \`test_answers\`; \`test_created|started|completed|abandoned\`).
+  6. \`mock_test\`: Full PYQ shifts (\`test_attempts\` with \`config.isPyq===true\`, \`test_answers\`).
+  7. \`compete\`: 1v1 live battle (\`compete_button_clicked|matchmaking_started|match_made|match_started|match_completed|question_answered|rematch_clicked\`).
+- **Tables**: \`auth.users\` (no row in \`public.users\` = dropped before onboarding), \`public.users\` (\`id,name,email,phone,cl,exam,rookieCoinsEarned,created_at\`), \`plans\`, \`orders\` (\`amount\` in paise,\`status,paid_at\`), \`entitlements\` (\`access_until\`), \`user_custom_sales\`, \`analytics_events\` (\`student_id,session_id,event_name,ts,question_id,test_id,feature,subject,chapter,duration_ms,metadata\`; passive=\`website_visit|page_view|session_started|session_ended\`), \`attempts\` (\`student_id,question_id,correct,time_taken_sec,created_at\`), \`user_activity\`, \`user_recent_session\`, \`test_attempts\`, \`test_answers\`, \`user_streaks\`, \`user_xp\`, \`survey_responses\`, \`bookmark_wrong_attempts\`, \`jee_mains\`, \`jee_adv\`, \`student_ability_vector\`, \`testimonials\`.
+- **Rules**: DAU/WAU/MAU = union of active events across all 7 features; <24h signups excluded from dropoff metrics; Daily Limit Exceeded = free users with >3 Qs solved in a day.
 `.trim();
 
 export interface PlatformIntelligenceSnapshot {
@@ -1294,4 +1255,171 @@ export async function getPlatformIntelligenceSnapshot(
   };
 
   return snapshot;
+}
+
+export function formatSnapshotForPrompt(
+  summary: PlatformIntelligenceSnapshot["summary"],
+  mode: "compact" | "minimal" = "compact"
+): string {
+  const s = summary;
+  const compact = {
+    accounts: {
+      auth: s.accounts.totalAuthAccounts,
+      onboarded: s.accounts.totalOnboardedStudents,
+      onboardPct: s.accounts.onboardingCompletionPct,
+      today: s.accounts.newSignupsToday,
+      last7d: s.accounts.newSignupsLast7d,
+      last30d: s.accounts.newSignupsLast30d,
+      ...(mode === "compact"
+        ? {
+            daily14d: s.accounts.signupTimeseries14d
+              .map((d) => `${d.date.slice(5)}:${d.count}`)
+              .join(","),
+          }
+        : {}),
+    },
+    demographics: {
+      byClass: s.demographics.byClass.slice(0, 5).map((x) => `${x.label}:${x.count}(${x.pct}%)`),
+      byExam: s.demographics.byExam.slice(0, 5).map((x) => `${x.label}:${x.count}(${x.pct}%)`),
+      phoneUsers: s.demographics.usersWithPhone,
+      avgCoins: s.demographics.avgRookieCoins,
+    },
+    engagement: {
+      dau: s.engagement.dau,
+      dauYest: s.engagement.dauYesterday,
+      wau: s.engagement.wau,
+      mau: s.engagement.mau,
+      stickinessPct: s.engagement.stickinessPct,
+      dodRetentionPct: s.engagement.dayOverDayRetentionPct,
+      visitsToday: s.engagement.websiteVisitsToday,
+      visits7d: s.engagement.websiteVisits7d,
+      visits30d: s.engagement.websiteVisits30d,
+      uniqVisToday: s.engagement.uniqueVisitorsToday,
+      uniqVis30d: s.engagement.uniqueVisitors30d,
+      visToActivePct: s.engagement.visitorToActiveTodayPct,
+      mobilePct: s.engagement.mobilePct,
+      desktopPct: s.engagement.desktopPct,
+      ...(mode === "compact"
+        ? {
+            dau14d: s.engagement.dauTimeseries14d
+              .map((d) => `${d.date.slice(5)}:${d.dau}`)
+              .join(","),
+            peakHoursIST: s.engagement.peakStudyHoursIST
+              .slice(0, 4)
+              .map((h) => `${h.label}:${h.events}`)
+              .join(","),
+          }
+        : {}),
+    },
+    activity: {
+      solvedToday: s.activityTodayAnd30d.questionsSolvedToday,
+      accTodayPct: s.activityTodayAnd30d.accuracyTodayPct,
+      avgSecToday: s.activityTodayAnd30d.avgTimeSecToday,
+      solved30d: s.activityTodayAnd30d.questionsSolved30d,
+      acc30dPct: s.activityTodayAnd30d.accuracy30dPct,
+      avgSec30d: s.activityTodayAnd30d.avgTimeSec30d,
+      byFeature30d: s.activityTodayAnd30d.featureBreakdown30d.map((f) => ({
+        f: f.feature,
+        n: f.count,
+        u: f.uniqueUsers,
+        pct: f.pct,
+        acc: f.accuracyPct,
+      })),
+      ...(mode === "compact"
+        ? {
+            byFeatureToday: s.activityTodayAnd30d.featureBreakdownToday
+              .filter((f) => f.count > 0)
+              .map((f) => `${f.feature}:${f.count}(u=${f.uniqueUsers})`),
+            topChapters30d: s.activityTodayAnd30d.topChapters30d
+              .slice(0, 6)
+              .map((c) => `${c.chapter}[${c.subject}]:${c.count}(acc=${c.accuracyPct ?? "-"}%)`),
+            hardestChapters30d: s.activityTodayAnd30d.hardestChapters30d
+              .slice(0, 5)
+              .map((c) => `${c.chapter}:${c.accuracyPct}%(n=${c.count})`),
+          }
+        : {}),
+    },
+    retention: {
+      prodUsers: s.retentionAndDropoffs.totalProductUsersAllTime,
+      repeatUsers: s.retentionAndDropoffs.repeatUsersCount,
+      repeatPct: s.retentionAndDropoffs.repeatUsageRatePct,
+      rollingD1toD7Pct: s.retentionAndDropoffs.rollingD1toD7Pct,
+      monthlyRetPct: s.retentionAndDropoffs.monthlyRetentionPct,
+      neverRetAfterUse: {
+        eval: s.retentionAndDropoffs.neverReturnedAfterUsing.evaluatedUsers,
+        dropped: s.retentionAndDropoffs.neverReturnedAfterUsing.droppedCount,
+        pct: s.retentionAndDropoffs.neverReturnedAfterUsing.droppedPct,
+        ...(mode === "compact"
+          ? {
+              topFirst: s.retentionAndDropoffs.neverReturnedAfterUsing.topDropoffFirstChapters
+                .slice(0, 4)
+                .map((x) => `${x.label}:${x.count}`),
+            }
+          : {}),
+      },
+      neverRetAfterSignup: s.retentionAndDropoffs.neverReturnedAfterSignup,
+      paidVsFreeRepeat: s.retentionAndDropoffs.paidVsFreeRepeatRatePct,
+    },
+    funnels30d: {
+      activation: {
+        firstSessUsers: s.featureFunnels30d.activation.totalFirstSessionUsers,
+        activated: s.featureFunnels30d.activation.activatedUsers,
+        ratePct: s.featureFunnels30d.activation.activationRatePct,
+      },
+      repeatByFeature: s.featureFunnels30d.repeatByFeature.map((r) => ({
+        f: r.feature,
+        u: r.totalStudents,
+        rep: r.repeatStudents,
+        pct: r.repeatRatePct,
+      })),
+      testFunnel: s.featureFunnels30d.testFunnelAllTime,
+      dailyPractice: s.featureFunnels30d.dailyPractice,
+      compete: s.featureFunnels30d.compete,
+      ...(mode === "compact"
+        ? {
+            solutionRead: s.featureFunnels30d.solutionRead,
+            equationHints: s.featureFunnels30d.equationHints,
+          }
+        : {}),
+    },
+    monetization: {
+      revINR: s.monetizationAndFriction.totalRevenueINR,
+      mrrINR: s.monetizationAndFriction.mrrINR,
+      prevMrrINR: s.monetizationAndFriction.prevMrrINR,
+      mrrGrowthPct: s.monetizationAndFriction.mrrGrowthPct,
+      revTodayINR: s.monetizationAndFriction.revenueTodayINR,
+      checkouts: s.monetizationAndFriction.checkoutStartsTotal,
+      paidOrders: s.monetizationAndFriction.paidOrdersTotal,
+      checkoutConvPct: s.monetizationAndFriction.checkoutConversionPct,
+      checkoutToday: s.monetizationAndFriction.checkoutToday,
+      paidToday: s.monetizationAndFriction.paidToday,
+      payingUsers: s.monetizationAndFriction.uniquePayingUsers,
+      activePasses: s.monetizationAndFriction.activePasses,
+      churnedPaid: s.monetizationAndFriction.churnedPaidUsers,
+      avgLtvINR: s.monetizationAndFriction.avgLtvINR,
+      multiCheckout: s.monetizationAndFriction.multiCheckoutOpeners,
+      conv: {
+        avgDays: s.monetizationAndFriction.freeToPaidConversion.avgDaysToConvert,
+        medDays: s.monetizationAndFriction.freeToPaidConversion.medianDaysToConvert,
+        avgQs: s.monetizationAndFriction.freeToPaidConversion.avgQuestionsBeforePaying,
+        avgTests: s.monetizationAndFriction.freeToPaidConversion.avgTestsBeforePaying,
+        ...(mode === "compact"
+          ? {
+              triggers: s.monetizationAndFriction.freeToPaidConversion.topTriggerFeatures
+                .slice(0, 4)
+                .map((t) => `${t.trigger}:${t.count}`),
+            }
+          : {}),
+      },
+      limitExceeded: s.monetizationAndFriction.limitExceededUsers,
+      activeCustomSales: s.monetizationAndFriction.customSalesActiveCount,
+    },
+    gamification: mode === "compact" ? s.gamificationAndBank : {
+      activeStreaks: s.gamificationAndBank.activeStreaksGt0,
+      jeeMains: s.gamificationAndBank.jeeMainsCount,
+      jeeAdv: s.gamificationAndBank.jeeAdvCount,
+    },
+  };
+
+  return JSON.stringify(compact);
 }

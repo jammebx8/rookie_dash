@@ -34,15 +34,11 @@ export const AI_TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "get_user_deep_dive",
-      description:
-        "Look up a specific student by UUID, email, name, or phone number. Returns their full profile, Rookie Pass entitlement, Razorpay orders, custom sales, streaks, XP, survey chapters, feature usage breakdown, chapter accuracy, tests, and recent solved questions.",
+      description: "Inspect a student by UUID, email, name, or phone (profile, pass, orders, streaks, XP, feature/chapter stats, tests).",
       parameters: {
         type: "object",
         properties: {
-          query: {
-            type: "string",
-            description: "User UUID, email address, partial name, or phone number.",
-          },
+          query: { type: "string", description: "UUID, email, name, or phone." },
         },
         required: ["query"],
       },
@@ -52,8 +48,7 @@ export const AI_TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "list_segment_users",
-      description:
-        "Fetch concrete user records for a high-signal operational segment to inspect who is behind the numbers.",
+      description: "List users in an operational segment.",
       parameters: {
         type: "object",
         properties: {
@@ -67,12 +62,8 @@ export const AI_TOOL_DEFINITIONS = [
               "top_streaks_or_coins",
               "custom_sale_active",
             ],
-            description: "Which segment of users to inspect.",
           },
-          limit: {
-            type: "number",
-            description: "Max users to return (default 15, max 30).",
-          },
+          limit: { type: "number", description: "Max users (default 15, max 30)." },
         },
         required: ["segment"],
       },
@@ -82,24 +73,13 @@ export const AI_TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "analyze_chapters_and_subjects",
-      description:
-        "Analyze question solving volume, unique users, accuracy rate, and time spent grouped by subject and chapter across features.",
+      description: "Chapter/subject volume, accuracy, and time spent.",
       parameters: {
         type: "object",
         properties: {
-          days: {
-            type: "number",
-            description: "Lookback window in days (default 30, max 90).",
-          },
-          feature: {
-            type: "string",
-            description:
-              "Optional feature filter: daily_practice | question_viewer | practice | custom_test | mock_test | compete | similar.",
-          },
-          limit: {
-            type: "number",
-            description: "Max chapters to return (default 20, max 40).",
-          },
+          days: { type: "number", description: "Lookback days (default 30, max 90)." },
+          feature: { type: "string", description: "Optional: daily_practice|question_viewer|practice|custom_test|mock_test|compete|similar." },
+          limit: { type: "number", description: "Max chapters (default 20, max 40)." },
         },
       },
     },
@@ -108,19 +88,12 @@ export const AI_TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "analyze_time_window",
-      description:
-        "Inspect daily signups, DAU, solved questions by feature, checkout starts, paid orders, and revenue for a specific date range (YYYY-MM-DD). Useful to explain spikes or drops.",
+      description: "Daily signups, DAU, solved Qs, checkouts, and revenue for YYYY-MM-DD range.",
       parameters: {
         type: "object",
         properties: {
-          startDate: {
-            type: "string",
-            description: "Start date inclusive in YYYY-MM-DD format.",
-          },
-          endDate: {
-            type: "string",
-            description: "End date inclusive in YYYY-MM-DD format.",
-          },
+          startDate: { type: "string", description: "YYYY-MM-DD" },
+          endDate: { type: "string", description: "YYYY-MM-DD" },
         },
         required: ["startDate", "endDate"],
       },
@@ -130,8 +103,7 @@ export const AI_TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "compute_behavioral_cohort",
-      description:
-        "Run cross-table behavioral diagnostics to understand WHY users behave a certain way.",
+      description: "Cross-table behavioral diagnostics.",
       parameters: {
         type: "object",
         properties: {
@@ -144,7 +116,6 @@ export const AI_TOOL_DEFINITIONS = [
               "solution_read_vs_conversion",
               "onboarding_dropoff_analysis",
             ],
-            description: "Diagnostic analysis to compute from live database rows.",
           },
         },
         required: ["analysisType"],
@@ -155,23 +126,14 @@ export const AI_TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "query_table_read_only",
-      description:
-        "Execute a safe read-only query against any whitelisted Supabase public table when you need raw rows or exact counts not covered by other tools.",
+      description: "Read-only query on whitelisted public tables (users, orders, entitlements, plans, user_custom_sales, analytics_events, attempts, user_activity, user_recent_session, user_streaks, user_xp, survey_responses, bookmark_wrong_attempts, test_attempts, test_answers, jee_mains, jee_adv, student_ability_vector, testimonials).",
       parameters: {
         type: "object",
         properties: {
-          table: {
-            type: "string",
-            description:
-              "One of: users, orders, entitlements, plans, user_custom_sales, analytics_events, attempts, user_activity, user_recent_session, user_streaks, user_xp, survey_responses, bookmark_wrong_attempts, test_attempts, test_answers, jee_mains, jee_adv, student_ability_vector, testimonials.",
-          },
-          select: {
-            type: "string",
-            description: "Comma-separated column list (avoid huge vector/solution text columns). Defaults to *.",
-          },
+          table: { type: "string" },
+          select: { type: "string", description: "Comma-separated columns." },
           filters: {
             type: "array",
-            description: "Optional filter predicates.",
             items: {
               type: "object",
               properties: {
@@ -184,8 +146,8 @@ export const AI_TOOL_DEFINITIONS = [
           },
           orderBy: { type: "string" },
           ascending: { type: "boolean" },
-          limit: { type: "number", description: "Max rows to return (default 20, max 50)." },
-          countOnly: { type: "boolean", description: "If true, returns only exact row count." },
+          limit: { type: "number", description: "Max rows (default 20, max 50)." },
+          countOnly: { type: "boolean" },
         },
         required: ["table"],
       },
