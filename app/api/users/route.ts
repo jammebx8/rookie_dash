@@ -5,6 +5,7 @@ import {
   fetchPaginatedSince,
   fetchPlatformActivitySnapshot,
 } from "@/lib/activity";
+import { BASE_PASS_PRICE, resolveDashUserTier, toISTDateKey } from "@/lib/tierHelpers";
 
 export const dynamic = "force-dynamic";
 
@@ -64,6 +65,7 @@ export async function GET() {
     publicUsers.forEach((p) => publicUserMap.set(p.id, p));
 
     const attemptsCountMap = new Map<string, number>();
+    const userAttemptDaysIST = new Map<string, Set<string>>();
     const lastActivityMap = new Map<string, string>();
     const activeUserSet = new Set<string>();
 
@@ -82,6 +84,10 @@ export async function GET() {
     for (const ev of snapshot.solvedEvents) {
       if (!ev.userId) continue;
       attemptsCountMap.set(ev.userId, (attemptsCountMap.get(ev.userId) ?? 0) + 1);
+      if (ev.ts) {
+        if (!userAttemptDaysIST.has(ev.userId)) userAttemptDaysIST.set(ev.userId, new Set());
+        userAttemptDaysIST.get(ev.userId)!.add(toISTDateKey(ev.ts));
+      }
       bumpLastSeen(ev.userId, ev.ts);
     }
 
@@ -100,9 +106,11 @@ export async function GET() {
       const lastSeen = lastActivityMap.get(u.id) ?? u.last_sign_in_at ?? u.created_at;
       const isPaid = paidUserMap.has(u.id);
       const signupAgeMs = nowTime - new Date(u.created_at).getTime();
+      const attemptDays = [...(userAttemptDaysIST.get(u.id) ?? [])];
+      const tierResolved = resolveDashUserTier(isPaid, appMeta, attemptDays);
 
-      // Standard annual price is ₹1,999; first 24h after signup is ₹999 welcome discount
-      let currentPrice = 1999;
+      // Standard annual price is ₹299
+      let currentPrice = BASE_PASS_PRICE;
       let saleType: "custom" | "welcome" | "none" = "none";
       let saleExpiresAt: string | null = null;
       let saleRemainingMs = 0;
@@ -119,13 +127,6 @@ export async function GET() {
         saleType = "custom";
         saleExpiresAt = String(customSale.expires_at);
         saleRemainingMs = Math.max(0, new Date(saleExpiresAt).getTime() - nowTime);
-        saleHoursLeft = Number((saleRemainingMs / (3600 * 1000)).toFixed(1));
-      } else if (signupAgeMs >= 0 && signupAgeMs < ONE_DAY_MS) {
-        currentPrice = 999;
-        saleType = "welcome";
-        const expMs = new Date(u.created_at).getTime() + ONE_DAY_MS;
-        saleExpiresAt = new Date(expMs).toISOString();
-        saleRemainingMs = Math.max(0, expMs - nowTime);
         saleHoursLeft = Number((saleRemainingMs / (3600 * 1000)).toFixed(1));
       }
 
@@ -146,6 +147,11 @@ export async function GET() {
         isActive,
         lastSeen,
         isPaid,
+        tier: tierResolved.tier,
+        activeDaysUsed: tierResolved.activeDaysUsed,
+        activeDaysLeft: tierResolved.activeDaysLeft,
+        maxTrialDays: tierResolved.maxTrialDays,
+        trialStartedAt: tierResolved.trialStartedAt,
         planId: paidUserMap.get(u.id) ?? "free",
         isNew: signupAgeMs < ONE_DAY_MS,
         currentPrice,

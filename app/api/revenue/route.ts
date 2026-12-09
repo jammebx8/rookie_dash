@@ -52,19 +52,16 @@ export async function GET() {
     const userSaleMap = new Map<string, { currentPrice: number; saleType: "custom" | "welcome" | "none"; saleHoursLeft: number; saleExpiresAt: string | null }>();
     const nowTime = Date.now();
 
-    const ONE_DAY_MS = 24 * 3600 * 1000;
     authUsers.forEach((u) => {
       userSignupMap.set(u.id, u.created_at);
       const appMeta = (u.app_metadata ?? {}) as Record<string, any>;
-      let currentPrice = 1999;
+      let currentPrice = 299;
       let saleType: "custom" | "welcome" | "none" = "none";
       let saleExpiresAt: string | null = null;
       let saleRemainingMs = 0;
       let saleHoursLeft = 0;
 
       const customSale = appMeta.custom_sale;
-      const signupMs = u.created_at ? new Date(u.created_at).getTime() : NaN;
-      const signupAgeMs = !Number.isNaN(signupMs) ? nowTime - signupMs : Infinity;
 
       if (
         customSale &&
@@ -76,13 +73,6 @@ export async function GET() {
         saleType = "custom";
         saleExpiresAt = customSale.expires_at;
         saleRemainingMs = Math.max(0, new Date(customSale.expires_at).getTime() - nowTime);
-        saleHoursLeft = Number((saleRemainingMs / (3600 * 1000)).toFixed(1));
-      } else if (signupAgeMs >= 0 && signupAgeMs < ONE_DAY_MS) {
-        currentPrice = 999;
-        saleType = "welcome";
-        const expMs = signupMs + ONE_DAY_MS;
-        saleExpiresAt = new Date(expMs).toISOString();
-        saleRemainingMs = Math.max(0, expMs - nowTime);
         saleHoursLeft = Number((saleRemainingMs / (3600 * 1000)).toFixed(1));
       }
 

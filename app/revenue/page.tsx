@@ -297,7 +297,7 @@ export default function RevenuePage() {
 
   // ── Custom sale modal state ───────────────────────────────────────────────
   const [saleTarget, setSaleTarget] = useState<{ userId: string; name: string; email: string } | null>(null);
-  const [salePrice, setSalePrice] = useState("999");
+  const [salePrice, setSalePrice] = useState("199");
   const [saleHours, setSaleHours] = useState("24");
   const [saleReason, setSaleReason] = useState("");
   const [salePassword, setSalePassword] = useState("");
@@ -306,7 +306,7 @@ export default function RevenuePage() {
 
   const openSaleModal = (userId: string, name: string, email: string) => {
     setSaleTarget({ userId, name, email });
-    setSalePrice("999");
+    setSalePrice("199");
     setSaleHours("24");
     setSaleReason("");
     setSalePassword("");
@@ -1034,7 +1034,7 @@ export default function RevenuePage() {
                             </span>
                           ) : (
                             <span className="inline-flex items-center px-2 py-0.5 rounded-[6px] font-medium text-[10px] bg-[#f1f1ef] text-[#55514e] dark:bg-white/10 dark:text-[#b6bbc5]">
-                              ₹1,999 (Standard Base)
+                              ₹299 (Standard Base)
                             </span>
                           )}
                         </div>
@@ -1169,14 +1169,14 @@ export default function RevenuePage() {
                             ) : (
                               <div className="flex flex-col gap-0.5">
                                 <span className="inline-flex items-center px-2 py-0.5 rounded-[6px] font-medium text-[10px] bg-[#f1f1ef] text-[#55514e] dark:bg-white/10 dark:text-[#b6bbc5] w-fit">
-                                  ₹1,999 (Standard Base)
+                                  ₹299 (Standard Base)
                                 </span>
                                 <span className="text-[10px] text-[#736d68] dark:text-[#868c97]">Standard yearly price</span>
                               </div>
                             )}
                           </td>
                           <td className="px-3 py-3">
-                            <span className="font-semibold text-[#2e2e2e] dark:text-[#f3f5fa]">₹{u.lastAmount || 1999}</span>
+                            <span className="font-semibold text-[#2e2e2e] dark:text-[#f3f5fa]">₹{u.lastAmount || 299}</span>
                             <span className="block text-[10px] text-[#736d68] dark:text-[#868c97] font-mono truncate max-w-[150px]">
                               {u.planId}
                             </span>

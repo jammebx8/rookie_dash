@@ -7,6 +7,7 @@ import {
   fetchPlatformActivitySnapshot,
 } from "@/lib/activity";
 import { computeBuddyUsage } from "@/lib/buddyUsage";
+import { resolveDashUserTier, toISTDateKey } from "@/lib/tierHelpers";
 
 export const dynamic = "force-dynamic";
 
@@ -55,19 +56,6 @@ export async function GET() {
       computeBuddyUsage(sb),
       fetchAllAuthUsers(sb),
     ]);
-
-    const hardLimitMap = new Map<string, { enabled: boolean; enabledAt: string | null }>();
-    for (const u of authUsers) {
-      const hl = (u.app_metadata as Record<string, unknown> | undefined)?.hard_limit as
-        | { enabled?: boolean; enabled_at?: string | null }
-        | undefined;
-      if (hl) {
-        hardLimitMap.set(u.id, {
-          enabled: Boolean(hl.enabled),
-          enabledAt: hl.enabled_at ?? null,
-        });
-      }
-    }
 
     // ── Per-query error surface ───────────────────────────────────────────────
     const queryErrors: Record<string, string> = {
@@ -200,69 +188,96 @@ export async function GET() {
     const multiCheckoutConverted = multiCheckoutEntries.filter(([uid, v]) => v.paid || paidUserIds.has(uid)).length;
     const multiCheckoutAbandoned = multiCheckoutEntries.length - multiCheckoutConverted;
 
-    // ── 7. Daily Limit Exceeded Analysis (> 3 questions/day across ALL 7 features) ──
-    const userDayActivity = new Map<string, Map<string, number>>();
+    // ── 7. Freemium Tier Breakdown, Trial Active-Days Left & Retention ─────────
+    const userAttemptDaysIST = new Map<string, Set<string>>();
+    const userTotalSolved = new Map<string, number>();
+    let revisionQuestionsTotal = 0;
+    let revisionCorrectKnown = 0;
+    let revisionCorrectTrue = 0;
+    const revisionUserIds = new Set<string>();
 
     for (const ev of allSnapshot.solvedEvents) {
       const uid = ev.userId;
       const ts = ev.ts;
+      if (ev.feature === "revision") {
+        revisionQuestionsTotal++;
+        if (uid) revisionUserIds.add(uid);
+        if (ev.isCorrect !== null) {
+          revisionCorrectKnown++;
+          if (ev.isCorrect) revisionCorrectTrue++;
+        }
+      }
       if (!uid || !ts) continue;
-      const day = ts.slice(0, 10);
-      if (!userDayActivity.has(uid)) userDayActivity.set(uid, new Map());
-      const dayMap = userDayActivity.get(uid)!;
-      dayMap.set(day, (dayMap.get(day) ?? 0) + 1);
+      const dayIST = toISTDateKey(ts);
+      if (!userAttemptDaysIST.has(uid)) userAttemptDaysIST.set(uid, new Set());
+      userAttemptDaysIST.get(uid)!.add(dayIST);
+      userTotalSolved.set(uid, (userTotalSolved.get(uid) ?? 0) + 1);
     }
 
-    interface ExceededUserEntry {
-      userId: string;
-      maxInSingleDay: number;
-      totalAnswered: number;
-      daysExceededCount: number;
-      lastExceededDate: string;
-      isPaid: boolean;
+    const userAllActiveDays = new Map<string, Set<string>>();
+    for (const ev of allSnapshot.activeEvents) {
+      if (!userAllActiveDays.has(ev.uid)) userAllActiveDays.set(ev.uid, new Set());
+      userAllActiveDays.get(ev.uid)!.add(ev.day);
     }
 
-    const exceededUsersList: ExceededUserEntry[] = [];
-    const keptSolvingBuckets = {
-      q4to5: 0,
-      q6to10: 0,
-      q11to20: 0,
-      q21plus: 0,
+    const activeDaysLeftBuckets = { d5: 0, d4: 0, d3: 0, d2: 0, d1: 0, d0: 0 };
+    const tierStats = {
+      paid:  { users: 0, activeToday: 0, totalQuestions: 0, retainedUsers: 0 },
+      trial: { users: 0, activeToday: 0, totalQuestions: 0, retainedUsers: 0 },
+      free:  { users: 0, activeToday: 0, totalQuestions: 0, retainedUsers: 0 },
     };
 
-    userDayActivity.forEach((days, uid) => {
-      let maxCount = 0;
-      let totalCount = 0;
-      let daysExceeded = 0;
-      let lastDate = "";
-
-      days.forEach((count, day) => {
-        totalCount += count;
-        if (count > maxCount) maxCount = count;
-        if (count > 3) {
-          daysExceeded++;
-          if (!lastDate || day > lastDate) lastDate = day;
-        }
-      });
-
-      if (daysExceeded > 0) {
-        exceededUsersList.push({
-          userId: uid,
-          maxInSingleDay: maxCount,
-          totalAnswered: totalCount,
-          daysExceededCount: daysExceeded,
-          lastExceededDate: lastDate,
-          isPaid: paidUserIds.has(uid),
-        });
-
-        if (maxCount <= 5) keptSolvingBuckets.q4to5++;
-        else if (maxCount <= 10) keptSolvingBuckets.q6to10++;
-        else if (maxCount <= 20) keptSolvingBuckets.q11to20++;
-        else keptSolvingBuckets.q21plus++;
+    for (const u of authUsers) {
+      const isPaid = paidUserIds.has(u.id);
+      const attemptDays = [...(userAttemptDaysIST.get(u.id) ?? [])];
+      const resolved = resolveDashUserTier(isPaid, u.app_metadata, attemptDays);
+      const bucket = tierStats[resolved.tier];
+      bucket.users++;
+      if (activeStudentIds.has(u.id)) bucket.activeToday++;
+      bucket.totalQuestions += userTotalSolved.get(u.id) ?? 0;
+      if ((userAllActiveDays.get(u.id)?.size ?? 0) >= 2 || attemptDays.length >= 2) {
+        bucket.retainedUsers++;
       }
-    });
 
-    exceededUsersList.sort((a, b) => b.lastExceededDate.localeCompare(a.lastExceededDate) || b.maxInSingleDay - a.maxInSingleDay);
+      if (resolved.tier === "trial") {
+        if (resolved.activeDaysLeft >= 5) activeDaysLeftBuckets.d5++;
+        else if (resolved.activeDaysLeft === 4) activeDaysLeftBuckets.d4++;
+        else if (resolved.activeDaysLeft === 3) activeDaysLeftBuckets.d3++;
+        else if (resolved.activeDaysLeft === 2) activeDaysLeftBuckets.d2++;
+        else if (resolved.activeDaysLeft === 1) activeDaysLeftBuckets.d1++;
+        else activeDaysLeftBuckets.d0++;
+      }
+    }
+
+    const formatTierRow = (key: "paid" | "trial" | "free") => {
+      const st = tierStats[key];
+      return {
+        tier: key,
+        users: st.users,
+        activeToday: st.activeToday,
+        totalQuestions: st.totalQuestions,
+        avgQuestionsPerUser: st.users > 0 ? Math.round((st.totalQuestions / st.users) * 10) / 10 : 0,
+        retentionRate: st.users > 0 ? Math.round((st.retainedUsers / st.users) * 100) : 0,
+      };
+    };
+
+    const tierSummary = {
+      totalUsers: authUsers.length,
+      paidUsers: tierStats.paid.users,
+      trialUsers: tierStats.trial.users,
+      freeUsers: tierStats.free.users,
+      activeDaysLeftBuckets,
+      engagementByTier: [
+        formatTierRow("paid"),
+        formatTierRow("trial"),
+        formatTierRow("free"),
+      ],
+      revisionSummary: {
+        questionsAnswered: revisionQuestionsTotal,
+        uniqueUsers: revisionUserIds.size,
+        accuracyRate: revisionCorrectKnown > 0 ? Math.round((revisionCorrectTrue / revisionCorrectKnown) * 100) : 0,
+      },
+    };
 
     // ── 8. Recently Active Students across ALL 7 features ─────────────────────
     const latestByUser = new Map<string, { chapter: string; subject: string; lastSeen: string }>();
@@ -309,9 +324,8 @@ export async function GET() {
     // ── Fetch profiles ────────────────────────────────────────────────────────
     const recentUserIds = topRecentEntries.map(([uid]) => uid);
     const multiCheckoutUids = multiCheckoutEntries.slice(0, 50).map(([uid]) => uid);
-    const exceededUids = exceededUsersList.slice(0, 100).map((u) => u.userId);
 
-    const allProfileUids = [...new Set([...recentUserIds, ...multiCheckoutUids, ...exceededUids])];
+    const allProfileUids = [...new Set([...recentUserIds, ...multiCheckoutUids])];
     const profileMap = await getUserProfiles(allProfileUids);
 
     const recentUsers = topRecentEntries.map(([uid, info]) => {
@@ -351,25 +365,6 @@ export async function GET() {
       }),
     };
 
-    const limitExceededUsers = {
-      totalSolvers: userDayActivity.size,
-      exceededCount: exceededUsersList.length,
-      exceededRate: userDayActivity.size > 0 ? Math.round((exceededUsersList.length / userDayActivity.size) * 100) : 0,
-      keptSolvingBuckets,
-      users: exceededUsersList.slice(0, 100).map((u) => {
-        const p = profileMap.get(u.userId);
-        const hl = hardLimitMap.get(u.userId);
-        return {
-          ...u,
-          name: p?.name ?? u.userId.slice(0, 8),
-          email: p?.email ?? "",
-          avatarUrl: p?.avatarUrl ?? "",
-          hardLimitEnabled: hl?.enabled ?? false,
-          hardLimitEnabledAt: hl?.enabledAt ?? null,
-        };
-      }),
-    };
-
     return Response.json({
       activeStudentsToday,
       totalQuestionsToday,
@@ -383,7 +378,7 @@ export async function GET() {
       weeklyActivity,
       recentUsers,
       multipleCheckoutUsers,
-      limitExceededUsers,
+      tierSummary,
       buddyUsage,
       _debug: {
         attemptsTotal:       allSnapshot.counts.attempts,

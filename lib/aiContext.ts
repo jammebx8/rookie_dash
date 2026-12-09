@@ -11,20 +11,21 @@ import {
 export const PLATFORM_AND_SCHEMA_CONTEXT = `
 # ROOKIE.AI PLATFORM & SCHEMA
 - **Product**: JEE Main/Adv, NEET, MHT CET, BITSAT prep web app (Class 11/12/Dropper, India, mobile-first, late-night IST, Hinglish AI solutions, 10k+ PYQs 2013-2026).
-- **Monetization**:
-  - Free tier: 3 shared AI solutions/similar Qs per day (Question Viewer/Daily/Adaptive/Bookmarks/Similar); Custom Tests paid; Mock Tests: 1 free PYQ shift (\`FREE_SHIFT\`).
-  - Paid (\`rookie_pass_yearly\`): ₹1,999/yr (₹999 24h welcome offer) via Razorpay. Targeted discounts in \`user_custom_sales\` & \`auth.users.app_metadata.custom_sale\`; manual grants via \`/grant-pass\` -> \`entitlements\`.
+- **Monetization & Tiers**:
+  - Tiers: \`paid\` (active Rookie Pass), \`trial\` (5 active IST days started upon 1st attempted question, unlocks all features), \`free\` (after 5 active days end: Question Viewer w/ unlimited AI solutions, Daily Practice, Adaptive Practice, Compete, Bookmarks remain unlocked; Similar Questions, Custom Tests, Mock Tests, JEE Advanced, and Smart Revision lock behind Rookie Pass).
+  - Paid (\`rookie_pass_yearly\`): ₹299/yr via Razorpay. Targeted discounts in \`user_custom_sales\` & \`auth.users.app_metadata.custom_sale\`; manual grants via \`/grant-pass\` -> \`entitlements\`.
   - Checkout funnel: Razorpay open inserts \`orders(status='created')\`; webhook \`grant_access()\` marks \`status='paid'\`, sets \`paid_at\`, upserts \`entitlements.access_until\`. >1 unpaid \`orders\` row = multi-checkout abandoner.
-- **7 Features**:
+- **8 Features**:
   1. \`daily_practice\`: 5-Q daily set (\`daily_practice_started\`, \`daily_practice_completed\`, \`question_answered\`).
-  2. \`question_viewer\`: PYQs by chapter (\`user_activity\`, \`user_recent_session\`, \`attempts\`, \`analytics_events\`: \`question_opened\`, \`question_answered\`, \`solution_viewed\`, \`solution_read\` with \`duration_ms\`, \`equation_hint_used\`).
+  2. \`question_viewer\`: PYQs by chapter (\`user_activity\`, \`user_recent_session\`, \`attempts\`, \`analytics_events\`: \`question_opened\`, \`question_answered\`, \`solution_viewed\`, \`solution_read\` with \`duration_ms\`).
   3. \`similar\`: pgvector cosine similar Qs (\`match_jee_mains\`, \`analytics_events.feature='similar'\`).
   4. \`practice\`: Adaptive feed (\`student_ability_vector\` 384-dim, \`survey_responses\`, writes \`attempts\`, \`user_xp\`, \`users.rookieCoinsEarned\`, \`analytics_events.feature='practice'|'recommendation'\`).
   5. \`custom_test\`: Timed tests (\`test_attempts\` with \`!config.isPyq\`, \`test_answers\`; \`test_created|started|completed|abandoned\`).
   6. \`mock_test\`: Full PYQ shifts (\`test_attempts\` with \`config.isPyq===true\`, \`test_answers\`).
   7. \`compete\`: 1v1 live battle (\`compete_button_clicked|matchmaking_started|match_made|match_started|match_completed|question_answered|rematch_clicked\`).
-- **Tables**: \`auth.users\` (no row in \`public.users\` = dropped before onboarding), \`public.users\` (\`id,name,email,phone,cl,exam,rookieCoinsEarned,created_at\`), \`plans\`, \`orders\` (\`amount\` in paise,\`status,paid_at\`), \`entitlements\` (\`access_until\`), \`user_custom_sales\`, \`analytics_events\` (\`student_id,session_id,event_name,ts,question_id,test_id,feature,subject,chapter,duration_ms,metadata\`; passive=\`website_visit|page_view|session_started|session_ended\`), \`attempts\` (\`student_id,question_id,correct,time_taken_sec,created_at\`), \`user_activity\`, \`user_recent_session\`, \`test_attempts\`, \`test_answers\`, \`user_streaks\`, \`user_xp\`, \`survey_responses\`, \`bookmark_wrong_attempts\`, \`jee_mains\`, \`jee_adv\`, \`student_ability_vector\`, \`testimonials\`.
-- **Rules**: DAU/WAU/MAU = union of active events across all 7 features; <24h signups excluded from dropoff metrics; Daily Limit Exceeded = free users with >3 Qs solved in a day.
+  8. \`revision\`: Forgetting-curve & spaced-repetition recall queue (\`revision_started\`, \`revision_question_answered\`, \`revision_completed\`).
+- **Tables**: \`auth.users\` (no row in \`public.users\` = dropped before onboarding; \`app_metadata.rookie_tier\` tracks \`trial\`/\`free\` & active_days), \`public.users\` (\`id,name,email,phone,cl,exam,rookieCoinsEarned,created_at\`), \`plans\`, \`orders\` (\`amount\` in paise,\`status,paid_at\`), \`entitlements\` (\`access_until\`), \`user_custom_sales\`, \`analytics_events\` (\`student_id,session_id,event_name,ts,question_id,test_id,feature,subject,chapter,duration_ms,metadata\`; passive=\`website_visit|page_view|session_started|session_ended\`), \`attempts\` (\`student_id,question_id,correct,time_taken_sec,created_at\`), \`user_activity\`, \`user_recent_session\`, \`test_attempts\`, \`test_answers\`, \`user_streaks\`, \`user_xp\`, \`survey_responses\`, \`bookmark_wrong_attempts\`, \`jee_mains\`, \`jee_adv\`, \`student_ability_vector\`, \`testimonials\`.
+- **Rules**: DAU/WAU/MAU = union of active events across all 8 features; <24h signups excluded from dropoff metrics; Trial Active Day counts only when a user attempts >= 1 question on that IST calendar day.
 `.trim();
 
 export interface PlatformIntelligenceSnapshot {

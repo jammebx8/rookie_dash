@@ -7,7 +7,8 @@ export type FeatureKey =
   | "daily_practice"
   | "question_viewer"
   | "practice"
-  | "similar";
+  | "similar"
+  | "revision";
 
 export const FEATURE_META: Record<FeatureKey, { label: string; color: string; badge: string }> = {
   custom_test: {
@@ -45,6 +46,11 @@ export const FEATURE_META: Record<FeatureKey, { label: string; color: string; ba
     color: "bg-teal-500",
     badge: "bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-950/70 dark:text-teal-300 dark:border-teal-800/40",
   },
+  revision: {
+    label: "Revision (Forgetting Curve)",
+    color: "bg-orange-500",
+    badge: "bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-950/70 dark:text-orange-300 dark:border-orange-800/40",
+  },
 };
 
 export const ALL_FEATURE_KEYS: FeatureKey[] = [
@@ -55,6 +61,7 @@ export const ALL_FEATURE_KEYS: FeatureKey[] = [
   "compete",
   "practice",
   "similar",
+  "revision",
 ];
 
 // Events that represent passive page loads / exits / paywall impressions rather than active feature usage.
@@ -747,7 +754,8 @@ export async function fetchPlatformActivitySnapshot(
       ae.feature !== "daily_practice" &&
       ae.feature !== "question_viewer" &&
       ae.feature !== "practice" &&
-      ae.feature !== "recommendation"
+      ae.feature !== "recommendation" &&
+      ae.feature !== "revision"
     ) {
       continue;
     }

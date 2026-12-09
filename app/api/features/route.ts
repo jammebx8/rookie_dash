@@ -79,12 +79,16 @@ export interface ImpactMetrics {
     repeat_daily_practice_users: number;
     daily_practice_repeat_rate: number;
   };
-  equationHints: {
-    total_uses: number;
+  revision: {
+    started_users: number;
+    completed_users: number;
+    completion_rate: number;
+    questions_answered: number;
     unique_users: number;
     repeat_users: number;
     repeat_rate: number;
-    by_feature: { feature: string; count: number }[];
+    accuracy_rate: number;
+    by_source: { source: string; count: number }[];
   };
   compete: {
     clicked_count: number;
@@ -512,31 +516,49 @@ export async function GET(req: NextRequest) {
 
     const dpRepeat = repeat_feature_usage.find(r => r.feature === "daily_practice");
 
-    // ── Equation hint usage ────────────────────────────────────────────────────
-    const hintUserDays = new Map<string, Set<string>>();   // uid → Set<day>
-    const hintByFeature = new Map<string, number>();       // feature → count
-    let hintTotalUses = 0;
+    // ── Smart Revision (Forgetting Curve & Spaced Repetition) ────────────────
+    const revStartedUsers = new Set<string>();
+    const revCompletedUsers = new Set<string>();
+    const revUserDays = new Map<string, Set<string>>();
+    const revBySource = new Map<string, number>();
+    let revQuestionsAnswered = 0;
+    let revCorrectKnown = 0;
+    let revCorrectTrue = 0;
 
     for (const e of allEvents) {
-      if ((e.event_name as string) !== "equation_hint_used") continue;
-      const sid  = (e.student_id as string) ?? "";
-      const feat = (e.feature as string) ?? "unknown";
-      const ts   = (e.ts as string) ?? "";
-      if (sid) {
-        if (!hintUserDays.has(sid)) hintUserDays.set(sid, new Set());
-        hintUserDays.get(sid)!.add(ts.slice(0, 10));
+      const evt = (e.event_name as string) ?? "";
+      const feat = (e.feature as string) ?? "";
+      if (feat !== "revision" && !evt.startsWith("revision_")) continue;
+      const sid = (e.student_id as string) ?? "";
+      const ts = (e.ts as string) ?? "";
+      const meta = (e.metadata as Record<string, unknown> | null) ?? {};
+
+      if (sid && ts) {
+        if (!revUserDays.has(sid)) revUserDays.set(sid, new Set());
+        revUserDays.get(sid)!.add(ts.slice(0, 10));
       }
-      hintByFeature.set(feat, (hintByFeature.get(feat) ?? 0) + 1);
-      hintTotalUses++;
+      if (evt === "revision_started" && sid) revStartedUsers.add(sid);
+      if (evt === "revision_completed" && sid) revCompletedUsers.add(sid);
+      if (evt === "revision_question_answered") {
+        revQuestionsAnswered++;
+        if (typeof meta.correct === "boolean") {
+          revCorrectKnown++;
+          if (meta.correct) revCorrectTrue++;
+        }
+        const src = typeof meta.source_feature === "string" ? meta.source_feature : "forgetting_curve";
+        revBySource.set(src, (revBySource.get(src) ?? 0) + 1);
+      }
     }
 
-    const hintUniqueUsers  = hintUserDays.size;
-    const hintRepeatUsers  = [...hintUserDays.values()].filter(days => days.size > 1).length;
-    const hintRepeatRate   = hintUniqueUsers > 0
-      ? Math.round((hintRepeatUsers / hintUniqueUsers) * 100)
-      : 0;
-    const hintByFeatureArr = [...hintByFeature.entries()]
-      .map(([feature, count]) => ({ feature, count }))
+    const revUniqueUsers = revUserDays.size;
+    const revRepeatUsers = [...revUserDays.values()].filter((days) => days.size > 1).length;
+    const revRepeatRate = revUniqueUsers > 0 ? Math.round((revRepeatUsers / revUniqueUsers) * 100) : 0;
+    const revCompletionRate =
+      revStartedUsers.size > 0 ? Math.round((revCompletedUsers.size / revStartedUsers.size) * 100) : 0;
+    const revAccuracyRate =
+      revCorrectKnown > 0 ? Math.round((revCorrectTrue / revCorrectKnown) * 100) : 0;
+    const revBySourceArr = [...revBySource.entries()]
+      .map(([source, count]) => ({ source, count }))
       .sort((a, b) => b.count - a.count);
 
     // ── Compete 1v1 Battle System Metrics ──────────────────────────────────────
@@ -624,12 +646,16 @@ export async function GET(req: NextRequest) {
         repeat_daily_practice_users: dpRepeat?.repeatStudents ?? 0,
         daily_practice_repeat_rate: dpRepeat?.repeatRate ?? 0,
       },
-      equationHints: {
-        total_uses:   hintTotalUses,
-        unique_users: hintUniqueUsers,
-        repeat_users: hintRepeatUsers,
-        repeat_rate:  hintRepeatRate,
-        by_feature:   hintByFeatureArr,
+      revision: {
+        started_users: revStartedUsers.size,
+        completed_users: revCompletedUsers.size,
+        completion_rate: revCompletionRate,
+        questions_answered: revQuestionsAnswered,
+        unique_users: revUniqueUsers,
+        repeat_users: revRepeatUsers,
+        repeat_rate: revRepeatRate,
+        accuracy_rate: revAccuracyRate,
+        by_source: revBySourceArr,
       },
       compete: {
         clicked_count: competeClickCount,

@@ -36,11 +36,8 @@ import {
   Monitor,
   Globe,
   Phone,
-  Lock,
-  Unlock,
 } from "lucide-react";
 import { AiBuddyUsageCard } from "@/app/components/AiBuddyUsageCard";
-import { HardLimitMonitorPanel } from "@/app/components/HardLimitMonitorPanel";
 import { PageDropoffPanel } from "@/app/components/PageDropoffPanel";
 import type { BuddyUsageSummary } from "@/lib/buddyUsage";
 
@@ -92,6 +89,11 @@ interface DirectoryUser {
   isActive?: boolean;
   lastSeen: string;
   isPaid: boolean;
+  tier?: "paid" | "trial" | "free";
+  activeDaysUsed?: number;
+  activeDaysLeft?: number;
+  maxTrialDays?: number;
+  trialStartedAt?: string | null;
   planId: string;
   isNew: boolean;
   currentPrice?: number;
@@ -114,18 +116,13 @@ interface MultiCheckoutUser {
   firstCheckoutAt?: string;
 }
 
-interface LimitExceededUser {
-  userId: string;
-  name: string;
-  email: string;
-  avatarUrl: string;
-  maxInSingleDay: number;
-  totalAnswered: number;
-  daysExceededCount: number;
-  lastExceededDate: string;
-  isPaid: boolean;
-  hardLimitEnabled?: boolean;
-  hardLimitEnabledAt?: string | null;
+interface TierEngagementRow {
+  tier: "paid" | "trial" | "free";
+  users: number;
+  activeToday: number;
+  totalQuestions: number;
+  avgQuestionsPerUser: number;
+  retentionRate: number;
 }
 
 interface MetricsData {
@@ -149,17 +146,25 @@ interface MetricsData {
     abandonedCount: number;
     users: MultiCheckoutUser[];
   };
-  limitExceededUsers?: {
-    totalSolvers: number;
-    exceededCount: number;
-    exceededRate: number;
-    keptSolvingBuckets: {
-      q4to5: number;
-      q6to10: number;
-      q11to20: number;
-      q21plus: number;
+  tierSummary?: {
+    totalUsers: number;
+    paidUsers: number;
+    trialUsers: number;
+    freeUsers: number;
+    activeDaysLeftBuckets: {
+      d5: number;
+      d4: number;
+      d3: number;
+      d2: number;
+      d1: number;
+      d0: number;
     };
-    users: LimitExceededUser[];
+    engagementByTier: TierEngagementRow[];
+    revisionSummary?: {
+      questionsAnswered: number;
+      uniqueUsers: number;
+      accuracyRate: number;
+    };
   };
   queryErrors?: Record<string, string>;
   error?: string;
@@ -734,19 +739,8 @@ export default function DashboardPage() {
   // All registered users directory state
   const [allUsers,   setAllUsers]   = useState<DirectoryUser[]>([]);
   const [userSearch, setUserSearch] = useState("");
-  const [userFilter, setUserFilter] = useState<"all" | "active" | "paid" | "free" | "new">("all");
+  const [userFilter, setUserFilter] = useState<"all" | "active" | "paid" | "trial" | "free">("all");
   const [phoneSearch, setPhoneSearch] = useState("");
-
-  // Hard limit quick toggle & A/B monitor state
-  const [monitorRefreshKey, setMonitorRefreshKey] = useState(0);
-  const [hardLimitBusyUid, setHardLimitBusyUid] = useState<string | null>(null);
-  const [hardLimitPrompt, setHardLimitPrompt] = useState<{
-    userId: string;
-    name: string;
-    enable: boolean;
-  } | null>(null);
-  const [hardLimitPw, setHardLimitPw] = useState("");
-  const [hardLimitErr, setHardLimitErr] = useState<string | null>(null);
 
   const fetchRetention = useCallback(async (intv = retentionInterval, seg = retentionSegment) => {
     setRetentionLoading(true);
@@ -780,7 +774,6 @@ export default function DashboardPage() {
       setEngagement(e);
       setRetention(r);
       setAllUsers(u?.users ?? []);
-      setMonitorRefreshKey((k) => k + 1);
       setLastRefresh(new Date());
     } catch (err) {
       console.error(err);
@@ -789,69 +782,6 @@ export default function DashboardPage() {
       setRefreshing(false);
     }
   }, [retentionInterval, retentionSegment]);
-
-  const handleToggleHardLimit = async (
-    userId: string,
-    name: string,
-    enable: boolean,
-    pwOverride?: string
-  ) => {
-    let savedPw = "";
-    try {
-      savedPw = sessionStorage.getItem("rookie_dash_admin_pw") || "";
-    } catch {}
-    const pw = (pwOverride ?? hardLimitPw).trim() || savedPw;
-    if (!pw) {
-      setHardLimitErr(null);
-      setHardLimitPrompt({ userId, name, enable });
-      return;
-    }
-    setHardLimitBusyUid(userId);
-    setHardLimitErr(null);
-    try {
-      const res = await fetch("/api/hard-limit", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          userId,
-          enable,
-          dailyLimit: 3,
-          source: "exceeded_list",
-          adminPassword: pw,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        if (res.status === 401) {
-          try { sessionStorage.removeItem("rookie_dash_admin_pw"); } catch {}
-          setHardLimitPrompt({ userId, name, enable });
-        }
-        setHardLimitErr(json.error || "Failed to update hard limit");
-      } else {
-        try { sessionStorage.setItem("rookie_dash_admin_pw", pw); } catch {}
-        setHardLimitPrompt(null);
-        // Optimistically update local exceeded list + refresh monitor
-        setMetrics((prev) =>
-          prev?.limitExceededUsers
-            ? {
-                ...prev,
-                limitExceededUsers: {
-                  ...prev.limitExceededUsers,
-                  users: prev.limitExceededUsers.users.map((u) =>
-                    u.userId === userId ? { ...u, hardLimitEnabled: enable } : u
-                  ),
-                },
-              }
-            : prev
-        );
-        setMonitorRefreshKey((k) => k + 1);
-      }
-    } catch (err) {
-      setHardLimitErr(String(err));
-    } finally {
-      setHardLimitBusyUid(null);
-    }
-  };
 
   useEffect(() => {
     fetchAll();
@@ -1668,134 +1598,101 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        {/* ── Row 5: Users Who Exceeded 3-Question Daily Limit (Item 5) ── */}
+        {/* ── Row 5: Freemium Tiers, 5-Active-Day Trial & Revision Monitor ── */}
         <div className="bg-white dark:bg-[#1b1e22] rounded-[16px] border border-[#ecebe8] dark:border-white/10 shadow-[0_1px_3px_rgba(0,0,0,0.04)] overflow-hidden">
           <div className="px-5 pt-5 pb-4 border-b border-[#ecebe8] dark:border-white/10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div>
               <SectionHeader
-                title="Daily Limit Exceeded (> 3 Questions) &amp; High-Volume Solvers"
-                icon={Flame}
-                sub={`${metrics?.limitExceededUsers?.exceededCount ?? 0} students reached the 3-question free limit and kept practicing`}
+                title="Freemium Tiers, 5-Day Trial &amp; Retention Monitor"
+                icon={Crown}
+                sub={`${metrics?.tierSummary?.totalUsers ?? 0} total users · ₹299/yr Pass · 5 active question-attempt days in Trial`}
               />
             </div>
-            {/* Kept solving pills */}
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-700">
-                4–5 Qs: {metrics?.limitExceededUsers?.keptSolvingBuckets?.q4to5 ?? 0}
+              <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                5d left: {metrics?.tierSummary?.activeDaysLeftBuckets?.d5 ?? 0}
               </span>
-              <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700">
-                6–10 Qs: {metrics?.limitExceededUsers?.keptSolvingBuckets?.q6to10 ?? 0}
+              <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
+                3–4d left: {(metrics?.tierSummary?.activeDaysLeftBuckets?.d4 ?? 0) + (metrics?.tierSummary?.activeDaysLeftBuckets?.d3 ?? 0)}
               </span>
-              <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700">
-                11–20 Qs: {metrics?.limitExceededUsers?.keptSolvingBuckets?.q11to20 ?? 0}
+              <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
+                1–2d left: {(metrics?.tierSummary?.activeDaysLeftBuckets?.d2 ?? 0) + (metrics?.tierSummary?.activeDaysLeftBuckets?.d1 ?? 0)}
               </span>
-              <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-50 text-amber-700">
-                21+ Qs: {metrics?.limitExceededUsers?.keptSolvingBuckets?.q21plus ?? 0}
+              <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
+                0d left: {metrics?.tierSummary?.activeDaysLeftBuckets?.d0 ?? 0}
               </span>
             </div>
           </div>
 
-          {loading ? (
-            <div className="p-5 space-y-3">
-              {Array.from({ length: 5 }).map((_, i) => (
-                <div key={i} className="shimmer h-12 rounded-lg" />
-              ))}
-            </div>
-          ) : (metrics?.limitExceededUsers?.users ?? []).length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-10 text-slate-400">
-              <Flame size={28} strokeWidth={1.4} />
-              <p className="mt-2 text-sm">No users have exceeded the 3-question limit yet</p>
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left">
-                <thead className="bg-[#f8f8f7] dark:bg-[#16181c] text-[#475569] dark:text-[#cbd5e1] font-bold border-b border-[#ecebe8] dark:border-white/10 uppercase text-[10px] tracking-wider">
-                  <tr>
-                    <th className="py-2.5 px-5">Student</th>
-                    <th className="py-2.5 px-3">Status</th>
-                    <th className="py-2.5 px-3 text-center">Max Qs in 1 Day</th>
-                    <th className="py-2.5 px-3 text-center">Total Qs Solved</th>
-                    <th className="py-2.5 px-3 text-center">Days Limit Exceeded</th>
-                    <th className="py-2.5 px-3 text-center">Last Exceeded</th>
-                    <th className="py-2.5 px-5 text-right">Hard Limit (3 Q/day)</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#ecebe8] dark:divide-white/10">
-                  {(metrics?.limitExceededUsers?.users ?? []).map((u) => (
-                    <tr key={u.userId} className="hover:bg-[#f8f8f7]/80 dark:hover:bg-white/[0.03] transition-colors">
-                      <td className="py-3 px-5">
-                        <div className="flex items-center gap-2.5">
-                          <UserAvatar name={u.name} avatarUrl={u.avatarUrl} gradient="emerald" />
-                          <div className="min-w-0">
-                            <Link href={`/users/${u.userId}`} className="font-bold text-[#0f172a] dark:text-[#ffffff] truncate hover:text-[#1F75FE] dark:hover:text-sky-300 block">
-                              {u.name}
-                            </Link>
-                            <p className="text-[11px] text-[#64748b] dark:text-[#94a3b8] truncate">{u.email || u.userId}</p>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="py-3 px-3">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full font-bold text-[10px] ${u.isPaid ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/40" : "bg-[#f1f1ef] text-[#475569] dark:bg-white/10 dark:text-[#cbd5e1]"}`}>
-                            {u.isPaid ? "Paid Pass" : "Free User"}
-                          </span>
-                          {u.hardLimitEnabled && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold text-[10px] bg-amber-100 text-amber-800 border border-amber-300 dark:bg-amber-950/70 dark:text-amber-300 dark:border-amber-800/50">
-                              <Lock size={9} /> Hard Cap
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="py-3 px-3 text-center font-bold text-[#0f172a] dark:text-[#ffffff] text-sm">
-                        {u.maxInSingleDay}
-                      </td>
-                      <td className="py-3 px-3 text-center font-semibold text-[#334155] dark:text-[#cbd5e1]">
-                        {u.totalAnswered}
-                      </td>
-                      <td className="py-3 px-3 text-center font-bold text-[#1F75FE] dark:text-sky-400">
-                        {u.daysExceededCount} {u.daysExceededCount === 1 ? "day" : "days"}
-                      </td>
-                      <td className="py-3 px-3 text-center text-[#64748b] dark:text-[#94a3b8]">
-                        {u.lastExceededDate}
-                      </td>
-                      <td className="py-3 px-5 text-right whitespace-nowrap">
-                        {u.isPaid ? (
-                          <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">Paid</span>
-                        ) : u.hardLimitEnabled ? (
-                          <button
-                            type="button"
-                            disabled={hardLimitBusyUid === u.userId}
-                            onClick={() => handleToggleHardLimit(u.userId, u.name, false)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] border border-[#ecebe8] dark:border-white/15 bg-white dark:bg-white/5 hover:bg-[#f1f1ef] text-[11px] font-semibold text-[#475569] dark:text-[#cbd5e1] transition disabled:opacity-50"
-                          >
-                            <Unlock size={11} />
-                            {hardLimitBusyUid === u.userId ? "Updating…" : "Remove Limit"}
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={hardLimitBusyUid === u.userId}
-                            onClick={() => handleToggleHardLimit(u.userId, u.name, true)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold shadow-sm transition disabled:opacity-50"
-                          >
-                            <Lock size={11} />
-                            {hardLimitBusyUid === u.userId ? "Applying…" : "Put on Hard Limit"}
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
+          <div className="p-5 space-y-5">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="rounded-xl p-4 bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200/70 dark:border-emerald-800/40">
+                <p className="text-xs font-medium text-emerald-800 dark:text-emerald-300">Paid Subscribers</p>
+                <p className="text-2xl font-black text-emerald-700 dark:text-emerald-300 mt-1 tabular-nums">
+                  {loading ? "—" : (metrics?.tierSummary?.paidUsers ?? 0).toLocaleString()}
+                </p>
+                <p className="text-[11px] text-emerald-700/80 dark:text-emerald-400 mt-0.5">Active Rookie Pass (₹299/yr)</p>
+              </div>
 
-        {/* ── Row 5c: Hard Limit A/B Experiment Monitor Panel ── */}
-        <HardLimitMonitorPanel
-          refreshSignal={monitorRefreshKey}
-          onToggleHardLimit={(uid, name, enable) => handleToggleHardLimit(uid, name, enable)}
-        />
+              <div className="rounded-xl p-4 bg-sky-50/70 dark:bg-sky-950/20 border border-sky-200/70 dark:border-sky-800/40">
+                <p className="text-xs font-medium text-sky-800 dark:text-sky-300">Trial Users (5 Active Days)</p>
+                <p className="text-2xl font-black text-sky-700 dark:text-sky-300 mt-1 tabular-nums">
+                  {loading ? "—" : (metrics?.tierSummary?.trialUsers ?? 0).toLocaleString()}
+                </p>
+                <p className="text-[11px] text-sky-700/80 dark:text-sky-400 mt-0.5">Full access while days remain</p>
+              </div>
+
+              <div className="rounded-xl p-4 bg-[#f8f8f7] dark:bg-white/5 border border-[#ecebe8] dark:border-white/10">
+                <p className="text-xs font-medium text-[#55514e] dark:text-[#cbd5e1]">Free Tier Users</p>
+                <p className="text-2xl font-black text-[#0f172a] dark:text-white mt-1 tabular-nums">
+                  {loading ? "—" : (metrics?.tierSummary?.freeUsers ?? 0).toLocaleString()}
+                </p>
+                <p className="text-[11px] text-[#736d68] dark:text-[#94a3b8] mt-0.5">Post-trial · Viewer/Daily/Compete open</p>
+              </div>
+
+              <div className="rounded-xl p-4 bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-800/40">
+                <p className="text-xs font-medium text-amber-800 dark:text-amber-300">Smart Revision Usage</p>
+                <p className="text-2xl font-black text-amber-700 dark:text-amber-300 mt-1 tabular-nums">
+                  {loading ? "—" : (metrics?.tierSummary?.revisionSummary?.questionsAnswered ?? 0).toLocaleString()}
+                </p>
+                <p className="text-[11px] text-amber-700/80 dark:text-amber-400 mt-0.5">
+                  {metrics?.tierSummary?.revisionSummary?.uniqueUsers ?? 0} students · {metrics?.tierSummary?.revisionSummary?.accuracyRate ?? 0}% accuracy
+                </p>
+              </div>
+            </div>
+
+            {!loading && (metrics?.tierSummary?.engagementByTier ?? []).length > 0 && (
+              <div className="overflow-x-auto rounded-xl border border-[#ecebe8] dark:border-white/10">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-[#f8f8f7] dark:bg-[#16181c] text-[#475569] dark:text-[#cbd5e1] font-bold border-b border-[#ecebe8] dark:border-white/10 uppercase text-[10px] tracking-wider">
+                    <tr>
+                      <th className="py-2.5 px-4">Tier</th>
+                      <th className="py-2.5 px-3 text-center">Users</th>
+                      <th className="py-2.5 px-3 text-center">Active Today</th>
+                      <th className="py-2.5 px-3 text-center">Total Qs Solved</th>
+                      <th className="py-2.5 px-3 text-center">Avg Qs / User</th>
+                      <th className="py-2.5 px-4 text-right">Multi-Day Retention</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#ecebe8] dark:divide-white/10">
+                    {(metrics?.tierSummary?.engagementByTier ?? []).map((row) => (
+                      <tr key={row.tier} className="hover:bg-[#f8f8f7]/80 dark:hover:bg-white/[0.03] transition-colors">
+                        <td className="py-2.5 px-4 font-bold capitalize text-[#0f172a] dark:text-white">
+                          {row.tier === "paid" ? "Paid Pass" : row.tier === "trial" ? "Trial (5 Active Days)" : "Free Tier"}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-semibold tabular-nums">{row.users.toLocaleString()}</td>
+                        <td className="py-2.5 px-3 text-center font-semibold tabular-nums text-[#1F75FE] dark:text-sky-400">{row.activeToday.toLocaleString()}</td>
+                        <td className="py-2.5 px-3 text-center tabular-nums">{row.totalQuestions.toLocaleString()}</td>
+                        <td className="py-2.5 px-3 text-center font-semibold tabular-nums">{row.avgQuestionsPerUser}</td>
+                        <td className="py-2.5 px-4 text-right font-bold tabular-nums text-emerald-600 dark:text-emerald-400">{row.retentionRate}%</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
 
         {/* ── Row 6: Multiple Checkout Openers (Item 3) ── */}
         <div className="bg-white dark:bg-[#1b1e22] rounded-[16px] border border-[#ecebe8] dark:border-white/10 shadow-[0_1px_3px_rgba(0,0,0,0.04)] overflow-hidden">
@@ -2163,7 +2060,7 @@ export default function DashboardPage() {
 
               {/* Filter tabs */}
               <div className="flex items-center gap-1 bg-[#f1f1ef] dark:bg-white/5 p-1 rounded-[8px]">
-                {(["all", "active", "paid", "free", "new"] as const).map((tab) => (
+                {(["all", "active", "paid", "trial", "free"] as const).map((tab) => (
                   <button
                     key={tab}
                     onClick={() => setUserFilter(tab)}
@@ -2173,7 +2070,7 @@ export default function DashboardPage() {
                         : "text-[#736d68] dark:text-[#868c97] hover:text-[#2e2e2e] dark:hover:text-[#f3f5fa]"
                     }`}
                   >
-                    {tab === "all" ? "All" : tab === "active" ? "Active" : tab === "paid" ? "Paid" : tab === "free" ? "Free" : "New (<24h)"}
+                    {tab === "all" ? "All" : tab === "active" ? "Active" : tab === "paid" ? "Paid" : tab === "trial" ? "Trial" : "Free Tier"}
                   </button>
                 ))}
               </div>
@@ -2189,9 +2086,9 @@ export default function DashboardPage() {
                 if (!matches) return false;
               }
               if (userFilter === "active") return Boolean(u.isActive) || u.totalAttempts > 0;
-              if (userFilter === "paid") return u.isPaid;
-              if (userFilter === "free") return !u.isPaid;
-              if (userFilter === "new") return u.isNew;
+              if (userFilter === "paid") return u.isPaid || u.tier === "paid";
+              if (userFilter === "trial") return u.tier === "trial";
+              if (userFilter === "free") return u.tier === "free";
               return true;
             });
 
@@ -2247,14 +2144,13 @@ export default function DashboardPage() {
                               <Sparkles size={10} />
                               ₹{u.currentPrice} (Custom · {u.saleHoursLeft}h left)
                             </span>
-                          ) : u.saleType === "welcome" ? (
+                          ) : u.tier === "trial" ? (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] font-bold text-[10px] bg-[#e3f1ff] text-[#1d4f86] dark:bg-sky-950/70 dark:text-sky-300">
-                              <Sparkles size={10} />
-                              ₹{u.currentPrice ?? 999} (Welcome · {u.saleHoursLeft}h left)
+                              Trial · {u.activeDaysLeft ?? 5}/{u.maxTrialDays ?? 5} days left
                             </span>
                           ) : (
                             <span className="inline-flex items-center px-2 py-0.5 rounded-[6px] font-medium text-[10px] bg-[#f1f1ef] text-[#55514e] dark:bg-white/10 dark:text-[#b6bbc5]">
-                              ₹1,999 (Standard Base)
+                              Free Tier · ₹299/yr
                             </span>
                           )}
                         </div>
@@ -2308,13 +2204,13 @@ export default function DashboardPage() {
                                 <Crown size={10} className="text-[#fdba12] fill-[#fdba12]" />
                                 Paid Pass
                               </span>
-                            ) : u.isNew ? (
+                            ) : u.tier === "trial" ? (
                               <span className="inline-flex items-center px-2 py-0.5 rounded-[6px] font-bold text-[10px] bg-[#e3f1ff] text-[#1d4f86] dark:bg-sky-950/70 dark:text-sky-300 border border-[#c9e5ff] dark:border-sky-800/40">
-                                New (&lt;24h)
+                                Trial ({u.activeDaysLeft ?? 5}d left)
                               </span>
                             ) : (
                               <span className="inline-flex items-center px-2 py-0.5 rounded-[6px] font-medium text-[10px] bg-[#f1f1ef] text-[#475569] dark:bg-white/10 dark:text-[#cbd5e1]">
-                                Free User
+                                Free Tier
                               </span>
                             )}
                           </td>
@@ -2330,28 +2226,20 @@ export default function DashboardPage() {
                               <div className="flex flex-col gap-0.5">
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] font-bold text-[10px] bg-[#fff1f4] text-[#ff4f7b] dark:bg-rose-950/70 dark:text-rose-300 w-fit">
                                   <Sparkles size={10} />
-                                  ₹{u.currentPrice ?? 1999} (Custom)
+                                  ₹{u.currentPrice ?? 299} (Custom)
                                 </span>
                                 <span className="text-[10px] text-[#ff4f7b] dark:text-rose-400 font-medium">
                                   ⚡ {u.saleHoursLeft}h left
                                 </span>
                               </div>
-                            ) : u.saleType === "welcome" ? (
-                              <div className="flex flex-col gap-0.5">
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] font-bold text-[10px] bg-[#e3f1ff] text-[#1d4f86] dark:bg-sky-950/70 dark:text-sky-300 w-fit">
-                                  <Sparkles size={10} />
-                                  ₹{u.currentPrice ?? 999} (24h Welcome)
-                                </span>
-                                <span className="text-[10px] text-[#1d4f86] dark:text-sky-400 font-medium">
-                                  ⏳ {u.saleHoursLeft}h left
-                                </span>
-                              </div>
                             ) : (
                               <div className="flex flex-col gap-0.5">
                                 <span className="inline-flex items-center px-2 py-0.5 rounded-[6px] font-medium text-[10px] bg-[#f1f1ef] text-[#55514e] dark:bg-white/10 dark:text-[#b6bbc5] w-fit">
-                                  ₹1,999 (Standard Base)
+                                  ₹299 / year
                                 </span>
-                                <span className="text-[10px] text-[#736d68] dark:text-[#868c97]">Standard yearly price</span>
+                                <span className="text-[10px] text-[#736d68] dark:text-[#868c97]">
+                                  {u.tier === "trial" ? `${u.activeDaysUsed ?? 0}/5 trial days used` : "Trial completed"}
+                                </span>
                               </div>
                             )}
                           </td>
@@ -2404,64 +2292,6 @@ export default function DashboardPage() {
         </footer>
 
       </main>
-
-      {/* ── Hard Limit Admin Password Prompt Modal ── */}
-      {hardLimitPrompt && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-[#1b1e22] rounded-[16px] max-w-sm w-full p-5 shadow-2xl border border-[#ecebe8] dark:border-white/10 space-y-3">
-            <h3 className="text-sm font-bold text-[#0f172a] dark:text-white flex items-center gap-2">
-              <Lock size={15} className="text-amber-600" />
-              {hardLimitPrompt.enable ? "Put Student on 3 Q/Day Hard Limit" : "Remove Hard Limit"}
-            </h3>
-            <p className="text-xs text-[#64748b] dark:text-[#94a3b8]">
-              {hardLimitPrompt.enable
-                ? `Add ${hardLimitPrompt.name} to the 3 Q/day hard-limit A/B group? Password is remembered for this browser session.`
-                : `Remove ${hardLimitPrompt.name} from the 3 Q/day hard-limit group?`}
-            </p>
-            {hardLimitErr && (
-              <p className="text-xs font-semibold text-rose-600 dark:text-rose-400">{hardLimitErr}</p>
-            )}
-            <div>
-              <label className="text-xs font-semibold text-[#0f172a] dark:text-white block mb-1">Admin Password</label>
-              <input
-                type="password"
-                value={hardLimitPw}
-                onChange={(e) => setHardLimitPw(e.target.value)}
-                placeholder="Enter admin password"
-                className="w-full px-3 py-2 rounded-[8px] border border-[#ecebe8] dark:border-white/10 bg-[#f8f8f7] dark:bg-white/5 text-xs text-[#0f172a] dark:text-white font-mono"
-              />
-            </div>
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#ecebe8] dark:border-white/10">
-              <button
-                type="button"
-                onClick={() => setHardLimitPrompt(null)}
-                className="px-3 py-1.5 rounded-[8px] text-xs font-medium text-[#64748b] hover:bg-[#f1f1ef] dark:text-[#cbd5e1] dark:hover:bg-white/10 transition"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={!hardLimitPw.trim() || hardLimitBusyUid === hardLimitPrompt.userId}
-                onClick={() =>
-                  handleToggleHardLimit(
-                    hardLimitPrompt.userId,
-                    hardLimitPrompt.name,
-                    hardLimitPrompt.enable,
-                    hardLimitPw
-                  )
-                }
-                className="px-3.5 py-1.5 rounded-[8px] bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-bold transition"
-              >
-                {hardLimitBusyUid === hardLimitPrompt.userId
-                  ? "Saving…"
-                  : hardLimitPrompt.enable
-                  ? "Enable Hard Limit"
-                  : "Remove Limit"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

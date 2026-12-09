@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase";
 import { ALL_FEATURE_KEYS, FEATURE_META, fetchPlatformActivitySnapshot } from "@/lib/activity";
+import { BASE_PASS_PRICE, resolveDashUserTier, toISTDateKey } from "@/lib/tierHelpers";
 
 export const dynamic = "force-dynamic";
 
@@ -131,12 +132,10 @@ export async function GET(
       .sort((a, b) => (b.ts ?? "").localeCompare(a.ts ?? ""))
       .slice(0, 50);
 
-    // Custom sale & Welcome sale info (Base: ₹1,999/yr, Welcome 24h: ₹999/yr)
+    // Custom sale & base pricing (₹299/yr)
     const now = new Date();
     const nowTime = now.getTime();
-    const BASE_PRICE = 1999;
-    const WELCOME_PRICE = 999;
-    const ONE_DAY_MS = 24 * 3600 * 1000;
+    const BASE_PRICE = BASE_PASS_PRICE;
 
     const appMeta = (authUser?.app_metadata ?? {}) as Record<string, unknown>;
     const metaSale = appMeta.custom_sale as Record<string, unknown> | undefined;
@@ -165,33 +164,36 @@ export async function GET(
       };
     }
 
-    const signupMs = authUser?.created_at ? new Date(authUser.created_at).getTime() : NaN;
-    const welcomeExpiresMs = !Number.isNaN(signupMs) ? signupMs + ONE_DAY_MS : 0;
-    const welcomeRemainingMs = welcomeExpiresMs > nowTime ? welcomeExpiresMs - nowTime : 0;
-    const welcomeActive = welcomeRemainingMs > 0;
-
     let effectivePrice = BASE_PRICE;
     let saleType: "custom" | "welcome" | "none" = "none";
     if (activeCustomSale) {
       effectivePrice = activeCustomSale.customPrice;
       saleType = "custom";
-    } else if (welcomeActive) {
-      effectivePrice = WELCOME_PRICE;
-      saleType = "welcome";
     }
 
-    // Hard limit A/B test status & today's usage
-    const hlMeta = (appMeta.hard_limit ?? {}) as Record<string, unknown>;
-    const todayStr = now.toISOString().slice(0, 10);
-    const todaySolvedSet = new Set<string>();
-    let todaySolvedCount = 0;
-    for (const ev of solved) {
-      if (ev.ts && ev.ts.slice(0, 10) === todayStr) {
-        if (ev.questionId) todaySolvedSet.add(ev.questionId);
-        else todaySolvedCount++;
-      }
-    }
-    const usedToday = Math.max(todaySolvedSet.size, todaySolvedCount);
+    // Freemium Tier & Trial State + Revision usage
+    const solvedAttemptDaysIST = Array.from(
+      new Set(
+        solved
+          .filter((ev) => Boolean(ev.ts))
+          .map((ev) => toISTDateKey(ev.ts!)),
+      ),
+    ).sort();
+    const tierInfo = resolveDashUserTier(isPaid, appMeta, solvedAttemptDaysIST);
+
+    const revisionSolved = solved.filter((ev) => ev.feature === "revision");
+    const revKnown = revisionSolved.filter((ev) => ev.isCorrect !== null);
+    const revCorrect = revKnown.filter((ev) => ev.isCorrect).length;
+    const revLastAt = revisionSolved
+      .map((ev) => ev.ts ?? "")
+      .filter(Boolean)
+      .sort((a, b) => b.localeCompare(a))[0] ?? null;
+    const revisionSummary = {
+      questionsAnswered: revisionSolved.length,
+      correctCount: revCorrect,
+      accuracyRate: revKnown.length > 0 ? Math.round((revCorrect / revKnown.length) * 100) : null,
+      lastRevisedAt: revLastAt,
+    };
 
     // Individual student feature usage percentage breakdown across all 7 features
     const featureAgg = new Map<string, { count: number; correct: number; knownCorrect: number }>();
@@ -285,24 +287,18 @@ export async function GET(
         planId: activePass?.plan_id ?? (orders.find((o) => o.status === "paid")?.plan_id ?? "free"),
         accessUntil: activePass?.access_until ?? null,
       },
-      hardLimit: {
-        enabled: Boolean(hlMeta.enabled),
-        dailyLimit: Number(hlMeta.daily_limit) || 3,
-        enabledAt: (hlMeta.enabled_at as string | null) ?? null,
-        disabledAt: (hlMeta.disabled_at as string | null) ?? null,
-        source: (hlMeta.source as string | null) ?? null,
-        usedToday,
-      },
+      tierInfo,
+      revisionSummary,
       salePricing: {
         basePrice: BASE_PRICE,
         effectivePrice,
         saleType,
         activeCustomSale,
         welcomeSale: {
-          isActive: welcomeActive,
-          expiresAt: welcomeActive ? new Date(welcomeExpiresMs).toISOString() : null,
-          remainingMs: welcomeRemainingMs,
-          remainingHours: welcomeActive ? Number((welcomeRemainingMs / (3600 * 1000)).toFixed(1)) : 0,
+          isActive: false,
+          expiresAt: null,
+          remainingMs: 0,
+          remainingHours: 0,
         },
       },
       kpis: {

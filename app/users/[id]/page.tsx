@@ -24,10 +24,8 @@ import {
   AlertCircle,
   RefreshCw,
   Phone,
-  Lock,
-  Unlock,
   BarChart2,
-  ShieldAlert,
+  BrainCircuit,
 } from "lucide-react";
 
 interface UserDetailData {
@@ -48,13 +46,20 @@ interface UserDetailData {
     planId: string;
     accessUntil: string | null;
   };
-  hardLimit?: {
-    enabled: boolean;
-    dailyLimit: number;
-    enabledAt: string | null;
-    disabledAt: string | null;
-    source: string | null;
-    usedToday: number;
+  tierInfo?: {
+    tier: "paid" | "trial" | "free";
+    trialStartedAt: string | null;
+    activeDays: string[];
+    activeDaysUsed: number;
+    activeDaysLeft: number;
+    maxTrialDays: number;
+    adminOverrideMode: "trial" | "free" | null;
+  };
+  revisionSummary?: {
+    questionsAnswered: number;
+    correctCount: number;
+    accuracyRate: number | null;
+    lastRevisedAt: string | null;
   };
   salePricing?: {
     basePrice: number;
@@ -193,10 +198,11 @@ export default function UserProfilePage({
   const [submittingSale, setSubmittingSale] = useState(false);
   const [saleMessage, setSaleMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
-  // Hard limit (3 Q/day A/B experiment) states
-  const [showHardLimitModal, setShowHardLimitModal] = useState(false);
-  const [submittingHardLimit, setSubmittingHardLimit] = useState(false);
-  const [hardLimitMessage, setHardLimitMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  // Freemium tier (trial <-> free) admin switch states
+  const [showTierModal, setShowTierModal] = useState(false);
+  const [targetTierChoice, setTargetTierChoice] = useState<"trial" | "free">("trial");
+  const [submittingTier, setSubmittingTier] = useState(false);
+  const [tierMessage, setTierMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   const reloadUser = async () => {
     try {
@@ -267,7 +273,7 @@ export default function UserProfilePage({
       } else {
         setSaleMessage({
           type: "success",
-          text: "Custom sale cancelled. Pricing has reverted to standard base price (₹1,999).",
+          text: "Custom sale cancelled. Pricing has reverted to standard base price (₹299).",
         });
         setShowCancelModal(false);
         setAdminPassword("");
@@ -280,28 +286,26 @@ export default function UserProfilePage({
     }
   };
 
-  const handleToggleHardLimit = async (enable: boolean, passwordOverride?: string) => {
+  const handleSwitchTier = async (nextTier: "trial" | "free", passwordOverride?: string) => {
     let savedPw = "";
     try {
       savedPw = sessionStorage.getItem("rookie_dash_admin_pw") || "";
     } catch {}
     const pw = (passwordOverride ?? adminPassword ?? savedPw).trim() || savedPw;
     if (!pw) {
-      setShowHardLimitModal(true);
-      setHardLimitMessage(null);
+      setTargetTierChoice(nextTier);
+      setShowTierModal(true);
+      setTierMessage(null);
       return;
     }
-    setSubmittingHardLimit(true);
-    setHardLimitMessage(null);
+    setSubmittingTier(true);
+    setTierMessage(null);
     try {
-      const res = await fetch("/api/hard-limit", {
+      const res = await fetch(`/api/users/${id}/tier`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          userId: id,
-          enable,
-          dailyLimit: 3,
-          source: "profile",
+          targetTier: nextTier,
           adminPassword: pw,
         }),
       });
@@ -309,24 +313,26 @@ export default function UserProfilePage({
       if (!res.ok) {
         if (res.status === 401) {
           try { sessionStorage.removeItem("rookie_dash_admin_pw"); } catch {}
-          setShowHardLimitModal(true);
+          setTargetTierChoice(nextTier);
+          setShowTierModal(true);
         }
-        setHardLimitMessage({ type: "error", text: json.error || "Failed to update hard limit" });
+        setTierMessage({ type: "error", text: json.error || "Failed to update student tier" });
       } else {
         try { sessionStorage.setItem("rookie_dash_admin_pw", pw); } catch {}
-        setShowHardLimitModal(false);
-        setHardLimitMessage({
+        setShowTierModal(false);
+        setTierMessage({
           type: "success",
-          text: enable
-            ? "3 Q/day Hard Limit enabled for this student across all features (shows Rookie Pass modal when limit is hit)."
-            : "Hard Limit disabled. Student reverted to standard free behavior.",
+          text:
+            nextTier === "trial"
+              ? "Student switched to Trial (5 active question-attempt days unlocked across all features)."
+              : "Student downgraded to Free Tier (Question Viewer/Daily/Adaptive/Compete open; Mock Tests, Custom Tests, Similar Qs & Revision locked).",
         });
         await reloadUser();
       }
     } catch (err) {
-      setHardLimitMessage({ type: "error", text: String(err) });
+      setTierMessage({ type: "error", text: String(err) });
     } finally {
-      setSubmittingHardLimit(false);
+      setSubmittingTier(false);
     }
   };
 
@@ -475,14 +481,9 @@ export default function UserProfilePage({
                       <Sparkles size={11} className="text-[#ff4f7b]" />
                       Custom Sale Active · ₹{data.salePricing.activeCustomSale.customPrice}
                     </span>
-                  ) : data.salePricing?.welcomeSale?.isActive ? (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-[6px] text-xs font-bold bg-[#e3f1ff] text-[#1d4f86] border border-[#c9e5ff] dark:bg-sky-950/70 dark:text-sky-300 dark:border-sky-800/40">
-                      <Clock size={11} />
-                      Welcome Sale · ₹999 ({data.salePricing.welcomeSale.remainingHours}h left)
-                    </span>
                   ) : (
                     <span className="inline-flex items-center px-2.5 py-0.5 rounded-[6px] text-xs font-semibold bg-[#f1f1ef] text-[#55514e] border border-[#ecebe8] dark:bg-white/10 dark:text-[#b6bbc5] dark:border-white/10">
-                      Base Price · ₹1,999
+                      Base Price · ₹299
                     </span>
                   )}
                 </div>
@@ -490,8 +491,8 @@ export default function UserProfilePage({
                 <div className="text-xs text-[#55514e] dark:text-[#b6bbc5] mt-1 space-y-0.5">
                   <p>
                     Effective price on platform &amp; Razorpay checkout:{" "}
-                    <strong className="text-[#2e2e2e] dark:text-[#f3f5fa] font-bold text-sm">₹{(data.salePricing?.effectivePrice ?? 1999).toLocaleString("en-IN")}</strong>
-                    <span className="text-[#736d68] dark:text-[#868c97] ml-1">/ year (Base: ₹1,999)</span>
+                    <strong className="text-[#2e2e2e] dark:text-[#f3f5fa] font-bold text-sm">₹{(data.salePricing?.effectivePrice ?? 299).toLocaleString("en-IN")}</strong>
+                    <span className="text-[#736d68] dark:text-[#868c97] ml-1">/ year (Base: ₹299)</span>
                   </p>
 
                   {data.salePricing?.activeCustomSale ? (
@@ -508,13 +509,9 @@ export default function UserProfilePage({
                         minute: "2-digit",
                       })}) · <em>&quot;{data.salePricing.activeCustomSale.reason}&quot;</em>
                     </p>
-                  ) : data.salePricing?.welcomeSale?.isActive ? (
-                    <p className="text-[#1d4f86] dark:text-sky-400 font-medium">
-                      24-hour new signup welcome discount (₹999 / year). Reverts to ₹1,999 automatically.
-                    </p>
                   ) : (
                     <p className="text-[#736d68] dark:text-[#868c97]">
-                      Standard annual Rookie Pass price of ₹1,999 / year.
+                      Standard annual Rookie Pass price of ₹299 / year.
                     </p>
                   )}
                 </div>
@@ -562,88 +559,105 @@ export default function UserProfilePage({
           )}
         </section>
 
-        {/* ── 3 Q/day Hard Limit (A/B Experiment Control) ── */}
-        <section className={`${CARD} p-6 ${data.hardLimit?.enabled ? "border-amber-300 dark:border-amber-700/60 bg-gradient-to-br from-amber-50/50 via-white to-rose-50/30 dark:from-amber-950/20 dark:via-[#1b1e22] dark:to-rose-950/10" : ""}`}>
+        {/* ── Freemium Tier & 5-Active-Day Trial Control ── */}
+        <section className={`${CARD} p-6`}>
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-start gap-3">
-              <div className={`w-10 h-10 rounded-[8px] flex items-center justify-center shrink-0 shadow-sm ${data.hardLimit?.enabled ? "bg-amber-600 text-white" : "bg-[#f1f1ef] dark:bg-white/10 text-[#475569] dark:text-[#cbd5e1]"}`}>
-                {data.hardLimit?.enabled ? <Lock size={19} /> : <Unlock size={19} />}
+              <div className={`w-10 h-10 rounded-[8px] flex items-center justify-center shrink-0 shadow-sm ${
+                data.tierInfo?.tier === "paid"
+                  ? "bg-emerald-600 text-white"
+                  : data.tierInfo?.tier === "trial"
+                  ? "bg-sky-600 text-white"
+                  : "bg-[#f1f1ef] dark:bg-white/10 text-[#475569] dark:text-[#cbd5e1]"
+              }`}>
+                <Crown size={19} />
               </div>
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
                   <h2 className="text-base font-bold text-[#0f172a] dark:text-[#ffffff]">
-                    3 Questions/Day Hard Limit (A/B Experiment)
+                    Freemium Tier &amp; Trial Control
                   </h2>
-                  {data.hardLimit?.enabled ? (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-[6px] text-xs font-bold bg-amber-100 text-amber-800 border border-amber-300 dark:bg-amber-950/70 dark:text-amber-300 dark:border-amber-800/50">
-                      <ShieldAlert size={11} />
-                      Hard Limit Active (3 Q/day)
+                  {data.tierInfo?.tier === "paid" || pass.isPaid ? (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-[6px] text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/70 dark:text-emerald-300 dark:border-emerald-800/50">
+                      Paid Subscriber
+                    </span>
+                  ) : data.tierInfo?.tier === "trial" ? (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-[6px] text-xs font-bold bg-sky-50 text-sky-700 border border-sky-200 dark:bg-sky-950/70 dark:text-sky-300 dark:border-sky-800/50">
+                      Trial Active · {data.tierInfo.activeDaysLeft}/{data.tierInfo.maxTrialDays} active days left
                     </span>
                   ) : (
                     <span className="inline-flex items-center px-2.5 py-0.5 rounded-[6px] text-xs font-semibold bg-[#f1f1ef] text-[#55514e] border border-[#ecebe8] dark:bg-white/10 dark:text-[#b6bbc5] dark:border-white/10">
-                      Not in Hard Limit Group
+                      Free Tier
                     </span>
                   )}
                 </div>
 
                 <p className="text-xs text-[#475569] dark:text-[#cbd5e1] mt-1">
-                  {data.hardLimit?.enabled
-                    ? `Blocks viewing & solving past 3 questions/day across Question Viewer, Daily Practice, Recommendations, Mock Tests, Custom Tests & Compete 1v1 — opens Rookie Pass modal instead.`
-                    : `Standard free experience (only AI solutions lock after 3 Qs). Enable hard limit on this student to test conversion & monitor retention impact.`}
+                  {data.tierInfo?.tier === "paid" || pass.isPaid
+                    ? "Student has an active Rookie Pass with unrestricted access to every feature."
+                    : data.tierInfo?.tier === "trial"
+                    ? `Full platform access unlocked for 5 active question-attempt days (${data.tierInfo.activeDaysUsed} used, ${data.tierInfo.activeDaysLeft} remaining).`
+                    : "Free tier active: Question Viewer (unlimited AI solutions), Daily Practice, Adaptive Practice & Compete are open; Similar Qs, Custom/Mock Tests & Smart Revision are locked."}
                 </p>
 
                 <div className="flex items-center gap-3 flex-wrap mt-1.5 text-[11px] text-[#64748b] dark:text-[#94a3b8]">
                   <span>
-                    Solved today: <strong className="text-[#0f172a] dark:text-[#ffffff]">{data.hardLimit?.usedToday ?? 0} / {data.hardLimit?.dailyLimit ?? 3}</strong>
+                    Active trial days used: <strong className="text-[#0f172a] dark:text-[#ffffff]">{data.tierInfo?.activeDaysUsed ?? 0} / {data.tierInfo?.maxTrialDays ?? 5}</strong>
                   </span>
-                  {data.hardLimit?.enabled && data.hardLimit?.enabledAt && (
+                  {(data.tierInfo?.activeDays?.length ?? 0) > 0 && (
                     <>
                       <span>·</span>
-                      <span>
-                        Enabled {timeAgo(data.hardLimit.enabledAt)} ({new Date(data.hardLimit.enabledAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })})
-                      </span>
+                      <span>Days: {data.tierInfo!.activeDays.join(", ")}</span>
                     </>
                   )}
+                  <span>·</span>
+                  <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400 font-semibold">
+                    <BrainCircuit size={12} />
+                    Revision Qs: {data.revisionSummary?.questionsAnswered ?? 0}
+                    {data.revisionSummary?.accuracyRate !== null && data.revisionSummary?.accuracyRate !== undefined
+                      ? ` (${data.revisionSummary.accuracyRate}% acc)`
+                      : ""}
+                  </span>
                 </div>
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
-              {data.hardLimit?.enabled ? (
-                <button
-                  type="button"
-                  disabled={submittingHardLimit}
-                  onClick={() => handleToggleHardLimit(false)}
-                  className="px-4 py-2 rounded-[8px] border border-[#ecebe8] dark:border-white/15 bg-white dark:bg-white/10 hover:bg-[#f8f8f7] dark:hover:bg-white/15 text-[#0f172a] dark:text-white text-xs font-bold shadow-sm transition flex items-center gap-1.5 disabled:opacity-50"
-                >
-                  <Unlock size={14} />
-                  {submittingHardLimit ? "Updating…" : "Remove Hard Limit"}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled={submittingHardLimit || pass.isPaid}
-                  onClick={() => handleToggleHardLimit(true)}
-                  title={pass.isPaid ? "Paid pass holders already have unlimited access" : "Put this student on the 3 Q/day hard limit"}
-                  className="px-4 py-2 rounded-[8px] bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-bold shadow-sm transition flex items-center gap-1.5"
-                >
-                  <Lock size={14} />
-                  {submittingHardLimit ? "Applying…" : "Put on 3 Q/Day Hard Limit"}
-                </button>
-              )}
-            </div>
+            {!(pass.isPaid || data.tierInfo?.tier === "paid") && (
+              <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                {data.tierInfo?.tier === "free" ? (
+                  <button
+                    type="button"
+                    disabled={submittingTier}
+                    onClick={() => handleSwitchTier("trial")}
+                    className="px-4 py-2 rounded-[8px] bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-xs font-bold shadow-sm transition flex items-center gap-1.5"
+                  >
+                    <Sparkles size={14} />
+                    {submittingTier ? "Updating…" : "Switch to Trial (5 Days)"}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={submittingTier}
+                    onClick={() => handleSwitchTier("free")}
+                    className="px-4 py-2 rounded-[8px] border border-[#ecebe8] dark:border-white/15 bg-white dark:bg-white/10 hover:bg-[#f8f8f7] dark:hover:bg-white/15 text-[#0f172a] dark:text-white text-xs font-bold shadow-sm transition flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    {submittingTier ? "Updating…" : "Downgrade to Free Tier"}
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
-          {hardLimitMessage && (
+          {tierMessage && (
             <div
               className={`mt-3 p-3 rounded-[8px] text-xs font-medium flex items-center justify-between ${
-                hardLimitMessage.type === "success"
+                tierMessage.type === "success"
                   ? "bg-[#dcf5e7] text-[#178a51] border border-[#4fc787] dark:bg-emerald-950/70 dark:text-emerald-300"
                   : "bg-[#fff1f4] text-[#ff4f7b] border border-[#e7a39b] dark:bg-rose-950/70 dark:text-rose-300"
               }`}
             >
-              <span>{hardLimitMessage.text}</span>
-              <button onClick={() => setHardLimitMessage(null)} className="text-[#736d68] hover:text-[#2e2e2e] dark:hover:text-white font-bold ml-2">
+              <span>{tierMessage.text}</span>
+              <button onClick={() => setTierMessage(null)} className="text-[#736d68] hover:text-[#2e2e2e] dark:hover:text-white font-bold ml-2">
                 ✕
               </button>
             </div>
@@ -1141,7 +1155,7 @@ export default function UserProfilePage({
             <div className="bg-white dark:bg-[#1b1e22] rounded-[16px] max-w-sm w-full p-5 shadow-2xl border border-[#ecebe8] dark:border-white/10 space-y-3">
               <h3 className="text-sm font-bold text-[#0f172a] dark:text-[#ffffff]">Cancel Custom Sale</h3>
               <p className="text-xs text-[#64748b] dark:text-[#94a3b8]">
-                Are you sure you want to cancel the custom discount for {profile.name}? Price will immediately revert to standard base price (₹1,999).
+                Are you sure you want to cancel the custom discount for {profile.name}? Price will immediately revert to standard base price (₹299).
               </p>
               <div>
                 <label className="text-xs font-semibold text-[#0f172a] dark:text-[#ffffff] block mb-1">Admin Password</label>
@@ -1174,18 +1188,18 @@ export default function UserProfilePage({
           </div>
         )}
 
-        {/* ── Hard Limit Admin Password Modal ── */}
-        {showHardLimitModal && (
+        {/* ── Tier Switch Admin Password Modal ── */}
+        {showTierModal && (
           <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
             <div className="bg-white dark:bg-[#1b1e22] rounded-[16px] max-w-sm w-full p-5 shadow-2xl border border-[#ecebe8] dark:border-white/10 space-y-3">
               <h3 className="text-sm font-bold text-[#0f172a] dark:text-[#ffffff] flex items-center gap-2">
-                <Lock size={15} className="text-amber-600" />
-                {data.hardLimit?.enabled ? "Remove 3 Q/Day Hard Limit" : "Enable 3 Q/Day Hard Limit"}
+                <Crown size={15} className="text-sky-600" />
+                {targetTierChoice === "trial" ? "Switch Student to Trial (5 Days)" : "Downgrade Student to Free Tier"}
               </h3>
               <p className="text-xs text-[#64748b] dark:text-[#94a3b8]">
-                {data.hardLimit?.enabled
-                  ? `Remove ${profile.name} from the 3 Q/day hard limit experiment group?`
-                  : `Put ${profile.name} into the 3 Q/day hard limit A/B test group? They will see the Rookie Pass modal when attempting > 3 questions/day across all features.`}
+                {targetTierChoice === "trial"
+                  ? `Give ${profile.name} a fresh 5-active-day trial with full platform access?`
+                  : `Downgrade ${profile.name} to the Free Tier (locks Similar Qs, Custom Tests, Mock Tests & Smart Revision)?`}
               </p>
               <div>
                 <label className="text-xs font-semibold text-[#0f172a] dark:text-[#ffffff] block mb-1">Admin Password</label>
@@ -1200,22 +1214,22 @@ export default function UserProfilePage({
               <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#ecebe8] dark:border-white/10">
                 <button
                   type="button"
-                  onClick={() => setShowHardLimitModal(false)}
+                  onClick={() => setShowTierModal(false)}
                   className="px-3 py-1.5 rounded-[8px] text-xs font-medium text-[#64748b] hover:bg-[#f1f1ef] dark:text-[#cbd5e1] dark:hover:bg-white/10 transition"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleToggleHardLimit(!data.hardLimit?.enabled, adminPassword)}
-                  disabled={submittingHardLimit || !adminPassword.trim()}
-                  className="px-3.5 py-1.5 rounded-[8px] bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-bold transition"
+                  onClick={() => handleSwitchTier(targetTierChoice, adminPassword)}
+                  disabled={submittingTier || !adminPassword.trim()}
+                  className="px-3.5 py-1.5 rounded-[8px] bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-xs font-bold transition"
                 >
-                  {submittingHardLimit
+                  {submittingTier
                     ? "Saving…"
-                    : data.hardLimit?.enabled
-                    ? "Remove Hard Limit"
-                    : "Confirm Hard Limit"}
+                    : targetTierChoice === "trial"
+                    ? "Confirm Trial"
+                    : "Confirm Free Tier"}
                 </button>
               </div>
             </div>

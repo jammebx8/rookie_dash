@@ -138,7 +138,7 @@ export async function computeBuddyUsage(
       "ts",
       sinceISO,
       50_000,
-      (q) => q.in("event_name", ["solution_viewed", "buddy_selected", "equation_hint_used"])
+      (q) => q.in("event_name", ["solution_viewed", "buddy_selected"])
     ),
   ]);
 
@@ -190,7 +190,7 @@ export async function computeBuddyUsage(
     record(bId, uid, dedupe);
   }
 
-  // 3. Fallback: if a student only has buddy_selected / equation_hint_used events (no solution count yet)
+  // 3. Fallback: if a student only has buddy_selected events (no solution count yet)
   for (const ev of analyticsRes.data) {
     if (ev.event_name === "solution_viewed") continue;
     const meta = (ev.metadata ?? {}) as Record<string, unknown>;
