@@ -536,6 +536,11 @@ function ComposeView({
   const [dryRun, setDryRun] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  // Batch progress
+  const [batchProgress, setBatchProgress] = useState<{ done: number; total: number; sent: number; failed: number } | null>(null);
+  const abortRef = useRef(false);
+
+  const BATCH_SIZE = 15; // ~22s per batch at 1.5s delay — well within 60s limit
 
   const fetchUsers = async () => {
     setLoadingUsers(true);
@@ -589,6 +594,8 @@ function ComposeView({
   const handleSend = async () => {
     setError(null);
     setSuccess(null);
+    setBatchProgress(null);
+    abortRef.current = false;
 
     if (!adminPassword) { setError("Enter admin password first."); return; }
     if (!name.trim()) { setError("Campaign name is required."); return; }
@@ -602,7 +609,6 @@ function ComposeView({
     let campaignId: string;
 
     try {
-      // 1. Create campaign record
       const createRes = await fetch("/api/campaigns", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -620,35 +626,80 @@ function ComposeView({
     setCreating(false);
     setSending(true);
 
-    try {
-      // 2. Send emails
-      const sendRes = await fetch(`/api/campaigns/${campaignId}/send`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          adminPassword,
-          dryRun,
-          recipients: selectedList.map((u) => ({
-            userId: u.userId,
-            email: u.email,
-            name: u.name,
-          })),
-        }),
-      });
-      const sendData = await sendRes.json();
-      if (!sendRes.ok) throw new Error(sendData.error);
+    // Split into batches and send one at a time
+    const allRecipients = selectedList.map((u) => ({
+      userId: u.userId,
+      email: u.email,
+      name: u.name,
+    }));
 
-      setSuccess(
-        dryRun
-          ? `Dry run complete: would send to ${sendData.sentCount} recipients.`
-          : `Campaign sent! ${sendData.sentCount} delivered, ${sendData.failedCount} failed.`
-      );
-      if (!dryRun) setTimeout(onCreated, 1800);
+    const batches: typeof allRecipients[] = [];
+    for (let i = 0; i < allRecipients.length; i += BATCH_SIZE) {
+      batches.push(allRecipients.slice(i, i + BATCH_SIZE));
+    }
+
+    let totalSent = 0;
+    let totalFailed = 0;
+    setBatchProgress({ done: 0, total: allRecipients.length, sent: 0, failed: 0 });
+
+    try {
+      for (let batchIdx = 0; batchIdx < batches.length; batchIdx++) {
+        if (abortRef.current) {
+          setError(`Cancelled after ${totalSent} sent.`);
+          break;
+        }
+
+        const batch = batches[batchIdx];
+        const isFirstBatch = batchIdx === 0;
+        const isLastBatch = batchIdx === batches.length - 1;
+
+        const sendRes = await fetch(`/api/campaigns/${campaignId}/send`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            adminPassword,
+            dryRun,
+            recipients: batch,
+            isFirstBatch,
+            isLastBatch,
+          }),
+        });
+
+        const sendData = await sendRes.json();
+        if (!sendRes.ok) throw new Error(sendData.error);
+
+        totalSent += sendData.sentCount ?? 0;
+        totalFailed += sendData.failedCount ?? 0;
+
+        const doneSoFar = Math.min(
+          (batchIdx + 1) * BATCH_SIZE,
+          allRecipients.length
+        );
+        setBatchProgress({
+          done: doneSoFar,
+          total: allRecipients.length,
+          sent: totalSent,
+          failed: totalFailed,
+        });
+      }
+
+      if (!abortRef.current) {
+        setSuccess(
+          dryRun
+            ? `Dry run complete: ${totalSent} recipients previewed.`
+            : `Done! ${totalSent} sent, ${totalFailed} failed.`
+        );
+        if (!dryRun) setTimeout(onCreated, 2000);
+      }
     } catch (e) {
-      setError(`Send failed: ${e}`);
+      setError(`Send failed: ${e}. ${totalSent} emails were sent before this error.`);
     } finally {
       setSending(false);
     }
+  };
+
+  const handleAbort = () => {
+    abortRef.current = true;
   };
 
   return (
@@ -931,6 +982,39 @@ function ComposeView({
             </label>
           </div>
 
+          {/* Live batch progress bar */}
+          {batchProgress && sending && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                <span>
+                  Sending batch {Math.ceil(batchProgress.done / BATCH_SIZE)} of {Math.ceil(batchProgress.total / BATCH_SIZE)}
+                  {" "}— {batchProgress.done}/{batchProgress.total} recipients
+                </span>
+                <span className="text-emerald-600 font-medium">{batchProgress.sent} sent</span>
+              </div>
+              <div className="w-full h-2 bg-slate-100 dark:bg-white/10 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-sky-500 rounded-full transition-all duration-500"
+                  style={{ width: `${(batchProgress.done / batchProgress.total) * 100}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] text-slate-400">
+                  {batchProgress.failed > 0 && (
+                    <span className="text-rose-500">{batchProgress.failed} failed · </span>
+                  )}
+                  Do not close this tab until complete.
+                </span>
+                <button
+                  onClick={handleAbort}
+                  className="text-[11px] text-rose-500 hover:text-rose-700 font-medium"
+                >
+                  Stop
+                </button>
+              </div>
+            </div>
+          )}
+
           {error && (
             <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-sm text-rose-700 flex items-start gap-2">
               <AlertCircle size={16} className="shrink-0 mt-0.5" /> {error}
@@ -950,7 +1034,7 @@ function ComposeView({
             {creating ? (
               <><RefreshCw size={16} className="animate-spin" /> Creating campaign…</>
             ) : sending ? (
-              <><RefreshCw size={16} className="animate-spin" /> Sending {selectedList.length} emails…</>
+              <><RefreshCw size={16} className="animate-spin" /> Sending… ({batchProgress?.done ?? 0}/{selectedList.length})</>
             ) : dryRun ? (
               <><Eye size={16} /> Run Dry Test ({selectedList.length} recipients)</>
             ) : (

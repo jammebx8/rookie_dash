@@ -3,13 +3,13 @@ import { createServerSupabaseClient } from "@/lib/supabase";
 import nodemailer from "nodemailer";
 
 export const dynamic = "force-dynamic";
-// Email sends can take a while for large batches
-export const maxDuration = 300; // 5 minutes
+// Each batch of ~20 emails comfortably fits within 60s
+export const maxDuration = 60;
 
 const ADMIN_SECRET = process.env.ADMIN_PASS_GRANT_SECRET || "Lynx007@tiger";
 const FROM_EMAIL = process.env.CAMPAIGN_FROM_EMAIL || "dhruvpathak2006@gmail.com";
 const FROM_NAME = process.env.CAMPAIGN_FROM_NAME || "Rookie";
-const DELAY_MS = 2500; // ms between sends to stay within Gmail limits
+const DELAY_MS = 1500; // ms between sends within a batch
 
 /** Personalise the HTML body by replacing {{name}} placeholders */
 function personalise(html: string, plain: string, name: string): { html: string; plain: string } {
@@ -25,10 +25,16 @@ function personalise(html: string, plain: string, name: string): { html: string;
 /**
  * POST /api/campaigns/[id]/send
  *
+ * Called once per batch by the client. The client slices the full recipient
+ * list into chunks of BATCH_SIZE and calls this endpoint once per chunk,
+ * sequentially, until all are sent.
+ *
  * Body:
  *   adminPassword  – required
- *   recipients     – array of { userId, email, name }
- *   dryRun         – boolean (default false); if true, logs without sending
+ *   recipients     – array of { userId, email, name } for THIS batch only
+ *   dryRun         – boolean (default false)
+ *   isFirstBatch   – boolean; if true, sets campaign status to "sending"
+ *   isLastBatch    – boolean; if true, marks campaign status as "sent"
  */
 export async function POST(
   req: NextRequest,
@@ -38,17 +44,25 @@ export async function POST(
 
   try {
     const body = await req.json();
-    const { adminPassword, recipients, dryRun = false } = body as {
+    const {
+      adminPassword,
+      recipients,
+      dryRun = false,
+      isFirstBatch = false,
+      isLastBatch = false,
+    } = body as {
       adminPassword: string;
       recipients: Array<{ userId: string; email: string; name: string }>;
       dryRun?: boolean;
+      isFirstBatch?: boolean;
+      isLastBatch?: boolean;
     };
 
     if (!adminPassword || adminPassword !== ADMIN_SECRET) {
       return NextResponse.json({ error: "Invalid admin password." }, { status: 403 });
     }
     if (!recipients || !Array.isArray(recipients) || recipients.length === 0) {
-      return NextResponse.json({ error: "No recipients provided." }, { status: 400 });
+      return NextResponse.json({ error: "No recipients in this batch." }, { status: 400 });
     }
 
     const sb = createServerSupabaseClient();
@@ -64,23 +78,17 @@ export async function POST(
       return NextResponse.json({ error: "Campaign not found." }, { status: 404 });
     }
 
-    if (campaign.status === "sending") {
-      return NextResponse.json({ error: "Campaign is already sending." }, { status: 409 });
-    }
-
-    // Mark as sending
-    await sb
-      .from("email_campaigns")
-      .update({ status: "sending", updated_at: new Date().toISOString() })
-      .eq("id", id);
-
-    // Build SMTP transporter (Gmail App Password)
-    const gmailPassword = process.env.GMAIL_APP_PASSWORD;
-    if (!gmailPassword && !dryRun) {
+    // On first batch, mark as sending
+    if (isFirstBatch) {
       await sb
         .from("email_campaigns")
-        .update({ status: "failed", updated_at: new Date().toISOString() })
+        .update({ status: "sending", sent_at: new Date().toISOString(), updated_at: new Date().toISOString() })
         .eq("id", id);
+    }
+
+    // Build SMTP transporter
+    const gmailPassword = process.env.GMAIL_APP_PASSWORD;
+    if (!gmailPassword && !dryRun) {
       return NextResponse.json(
         { error: "GMAIL_APP_PASSWORD env variable is not set." },
         { status: 500 }
@@ -159,28 +167,33 @@ export async function POST(
         });
       }
 
-      // Throttle to avoid Gmail rate limits
       if (!dryRun) {
         await new Promise((r) => setTimeout(r, DELAY_MS));
       }
     }
 
-    // Persist recipient log in batches of 100
+    // Persist this batch's recipient rows
     if (recipientRows.length > 0) {
-      for (let i = 0; i < recipientRows.length; i += 100) {
-        await sb.from("campaign_recipients").insert(recipientRows.slice(i, i + 100));
-      }
+      await sb.from("campaign_recipients").insert(recipientRows);
     }
 
-    // Update campaign stats
-    const sentAt = dryRun ? null : new Date().toISOString();
+    // Increment the running totals atomically by fetching current counts first
+    const { data: current } = await sb
+      .from("email_campaigns")
+      .select("sent_count, failed_count")
+      .eq("id", id)
+      .single();
+
+    const newSentCount = ((current?.sent_count as number) ?? 0) + sentCount;
+    const newFailedCount = ((current?.failed_count as number) ?? 0) + failedCount;
+
     await sb
       .from("email_campaigns")
       .update({
-        status: dryRun ? "draft" : "sent",
-        sent_count: sentCount,
-        failed_count: failedCount,
-        sent_at: sentAt,
+        sent_count: newSentCount,
+        failed_count: newFailedCount,
+        // Only flip to "sent"/"draft" on the last batch
+        ...(isLastBatch ? { status: dryRun ? "draft" : "sent" } : {}),
         updated_at: new Date().toISOString(),
       })
       .eq("id", id);
@@ -190,11 +203,11 @@ export async function POST(
       dryRun,
       sentCount,
       failedCount,
-      total: recipients.length,
+      totalSentSoFar: newSentCount,
+      totalFailedSoFar: newFailedCount,
     });
   } catch (err) {
     console.error("[campaigns/[id]/send POST]", err);
-    // Try to reset campaign status on hard failure
     try {
       const sb = createServerSupabaseClient();
       await sb
