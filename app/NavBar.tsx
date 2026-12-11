@@ -10,6 +10,7 @@ import {
   DollarSign,
   ShieldCheck,
   Sparkles,
+  Mail,
   Sun,
   Moon,
   Menu,
@@ -22,6 +23,7 @@ const TABS = [
   { href: "/features",     label: "Features",     icon: Zap             },
   { href: "/revenue",      label: "Revenue",      icon: DollarSign      },
   { href: "/grant-pass",   label: "Grant Pass",   icon: ShieldCheck     },
+  { href: "/campaigns",    label: "Campaigns",    icon: Mail            },
   { href: "/intelligence", label: "Intelligence", icon: Sparkles        },
 ] as const;
 
