@@ -27,19 +27,21 @@ export async function GET(req: NextRequest) {
     const cutoffIso = new Date(cutoffMs).toISOString();
 
     // Fetch all auth users + activity data in parallel
-    const [authUsers, publicUsersRes, solvedRes, activeRes, entRes] = await Promise.all([
+    const [authUsers, publicUsersRes, attemptsRes, activeRes, entRes] = await Promise.all([
       fetchAllAuthUsers(sb),
       sb.from("users").select("id, name, email, avatar_url, created_at").limit(50000),
+      // attempts table: student_id + created_at — counts actual question solves
       sb
-        .from("question_sessions")
-        .select("user_id, created_at")
+        .from("attempts")
+        .select("student_id, created_at")
         .order("created_at", { ascending: false })
         .limit(100000),
+      // analytics_events table: student_id + ts — tracks all activity including page visits
       sb
         .from("analytics_events")
-        .select("user_id, created_at")
-        .gte("created_at", new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString())
-        .order("created_at", { ascending: false })
+        .select("student_id, ts")
+        .gte("ts", new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString())
+        .order("ts", { ascending: false })
         .limit(200000),
       sb
         .from("entitlements")
@@ -54,16 +56,16 @@ export async function GET(req: NextRequest) {
     const lastSeenMap = new Map<string, string>(); // userId → ISO string
     const attemptCountMap = new Map<string, number>();
 
-    for (const ev of solvedRes.data ?? []) {
-      if (!ev.user_id) continue;
-      attemptCountMap.set(ev.user_id, (attemptCountMap.get(ev.user_id) ?? 0) + 1);
-      const cur = lastSeenMap.get(ev.user_id);
-      if (!cur || ev.created_at > cur) lastSeenMap.set(ev.user_id, ev.created_at);
+    for (const ev of attemptsRes.data ?? []) {
+      if (!ev.student_id) continue;
+      attemptCountMap.set(ev.student_id, (attemptCountMap.get(ev.student_id) ?? 0) + 1);
+      const cur = lastSeenMap.get(ev.student_id);
+      if (!cur || ev.created_at > cur) lastSeenMap.set(ev.student_id, ev.created_at);
     }
     for (const ev of activeRes.data ?? []) {
-      if (!ev.user_id) continue;
-      const cur = lastSeenMap.get(ev.user_id);
-      if (!cur || ev.created_at > cur) lastSeenMap.set(ev.user_id, ev.created_at);
+      if (!ev.student_id) continue;
+      const cur = lastSeenMap.get(ev.student_id);
+      if (!cur || ev.ts > cur) lastSeenMap.set(ev.student_id, ev.ts);
     }
 
     // Paid user set

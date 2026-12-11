@@ -89,26 +89,27 @@ export async function PATCH(
 
       const userIds = recipientRows.map((r) => r.user_id as string).filter(Boolean);
 
-      // Find which of those users had any activity (question_sessions or analytics_events)
-      // AFTER the campaign was sent
-      const [sessRes, evtRes] = await Promise.all([
-        sb
-          .from("question_sessions")
-          .select("user_id")
-          .in("user_id", userIds)
-          .gt("created_at", sentAt)
-          .limit(10000),
+      // Both real activity tables use "student_id" — not "user_id"
+      // analytics_events: student_id, ts
+      // attempts:         student_id, created_at
+      const [evtRes, attRes] = await Promise.all([
         sb
           .from("analytics_events")
-          .select("user_id")
-          .in("user_id", userIds)
+          .select("student_id")
+          .in("student_id", userIds)
+          .gt("ts", sentAt)
+          .limit(10000),
+        sb
+          .from("attempts")
+          .select("student_id")
+          .in("student_id", userIds)
           .gt("created_at", sentAt)
           .limit(10000),
       ]);
 
       const returnedUserIds = new Set<string>();
-      (sessRes.data ?? []).forEach((r) => { if (r.user_id) returnedUserIds.add(r.user_id); });
-      (evtRes.data ?? []).forEach((r) => { if (r.user_id) returnedUserIds.add(r.user_id); });
+      (evtRes.data ?? []).forEach((r) => { if (r.student_id) returnedUserIds.add(r.student_id); });
+      (attRes.data ?? []).forEach((r) => { if (r.student_id) returnedUserIds.add(r.student_id); });
 
       const returnedCount = returnedUserIds.size;
       const returnedAt = new Date().toISOString();
