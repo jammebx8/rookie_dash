@@ -218,6 +218,11 @@ export default function CampaignsPage() {
   const [adminPassword, setAdminPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
 
+  // Stable callback — won't cause infinite re-renders in CampaignDetailView
+  const handleCampaignRefresh = useCallback((updated: Campaign) => {
+    setSelectedCampaign(updated);
+  }, []);
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
       {/* Header */}
@@ -317,7 +322,7 @@ export default function CampaignsPage() {
             setView("list");
             setSelectedCampaign(null);
           }}
-          onRefresh={(updated) => setSelectedCampaign(updated)}
+          onRefresh={handleCampaignRefresh}
         />
       )}
     </div>
@@ -988,14 +993,25 @@ function CampaignDetailView({
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Keep a ref to onRefresh so load() can call it without being in its dep array
+  const onRefreshRef = useRef(onRefresh);
+  useEffect(() => { onRefreshRef.current = onRefresh; }, [onRefresh]);
+
+  const campaignId = initialCampaign.id;
+
   const load = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
-      const res = await fetch(`/api/campaigns/${campaign.id}`);
+      const res = await fetch(`/api/campaigns/${campaignId}`);
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(`HTTP ${res.status}: ${text.slice(0, 200)}`);
+      }
       const data = await res.json();
       if (data.campaign) {
         setCampaign(data.campaign);
-        onRefresh(data.campaign);
+        onRefreshRef.current(data.campaign);
       }
       setRecipients(data.recipients ?? []);
     } catch (e) {
@@ -1003,7 +1019,7 @@ function CampaignDetailView({
     } finally {
       setLoading(false);
     }
-  }, [campaign.id, onRefresh]);
+  }, [campaignId]); // only campaignId — stable
 
   useEffect(() => { load(); }, [load]);
 
