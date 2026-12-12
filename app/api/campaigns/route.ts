@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase";
+import { fetchAllAuthUsers } from "@/lib/activity";
+import { syncCampaignEngagement, CampaignRecord } from "@/lib/campaignSync";
 
 export const dynamic = "force-dynamic";
 
 /**
  * GET /api/campaigns
- * Returns all campaigns ordered by created_at desc.
+ * Returns all campaigns ordered by created_at desc (and syncs recent sent campaigns).
  *
  * POST /api/campaigns
  * Creates a new campaign record.
@@ -25,7 +27,34 @@ export async function GET() {
 
     if (error) throw new Error(error.message);
 
-    return NextResponse.json({ campaigns: data ?? [] });
+    const campaigns = (data ?? []) as CampaignRecord[];
+    const sentToSync = campaigns.filter((c) => c.status === "sent" && !!c.sent_at).slice(0, 10);
+
+    if (sentToSync.length > 0) {
+      const authUsers = await fetchAllAuthUsers(sb);
+      const syncedById = new Map<string, CampaignRecord & { active_count: number }>();
+
+      await Promise.all(
+        sentToSync.map(async (c) => {
+          try {
+            const res = await syncCampaignEngagement(sb, c.id, {
+              preloadedCampaign: c,
+              preloadedAuthUsers: authUsers,
+            });
+            syncedById.set(c.id, res.campaign);
+          } catch (syncErr) {
+            console.error(`[campaigns GET] sync failed for ${c.id}:`, syncErr);
+          }
+        })
+      );
+
+      const merged = campaigns.map((c) => syncedById.get(c.id) ?? { ...c, active_count: c.active_count ?? 0 });
+      return NextResponse.json({ campaigns: merged });
+    }
+
+    return NextResponse.json({
+      campaigns: campaigns.map((c) => ({ ...c, active_count: c.active_count ?? 0 })),
+    });
   } catch (err) {
     console.error("[campaigns GET]", err);
     return NextResponse.json({ error: String(err), campaigns: [] }, { status: 500 });

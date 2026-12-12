@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase";
+import { fetchAllAuthUsers } from "@/lib/activity";
 
 export const dynamic = "force-dynamic";
 
@@ -50,11 +51,10 @@ export async function GET(
   const storedEmails  = (recipients ?? []).map((r) => (r.email as string).toLowerCase()).filter(Boolean);
 
   // ── 3. Look up these emails in auth.users to get their real auth UUID ─────
-  const { data: authData } = await sb.auth.admin.listUsers({ page: 1, perPage: 1000 });
-  const authUsers = authData?.users ?? [];
+  const authUsers = await fetchAllAuthUsers(sb);
   const emailToAuthId = new Map<string, string>();
   authUsers.forEach((u) => {
-    if (u.email) emailToAuthId.set(u.email.toLowerCase(), u.id);
+    if (u.email) emailToAuthId.set(u.email.trim().toLowerCase(), u.id);
   });
 
   const perRecipient = (recipients ?? []).map((r) => {

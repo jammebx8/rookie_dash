@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase";
+import { syncCampaignEngagement, CampaignRecord } from "@/lib/campaignSync";
 
 export const dynamic = "force-dynamic";
 
 const ADMIN_SECRET = process.env.ADMIN_PASS_GRANT_SECRET || "Lynx007@tiger";
 
-/** GET /api/campaigns/[id]  — fetch campaign + full recipient log */
+/** GET /api/campaigns/[id]  — fetch campaign + full recipient log (auto-syncing sent campaigns) */
 export async function GET(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -14,21 +15,40 @@ export async function GET(
     const { id } = await params;
     const sb = createServerSupabaseClient();
 
-    const [campaignRes, recipientsRes] = await Promise.all([
-      sb.from("email_campaigns").select("*").eq("id", id).single(),
-      sb
-        .from("campaign_recipients")
-        .select("*")
-        .eq("campaign_id", id)
-        .order("sent_at", { ascending: false })
-        .limit(2000),
-    ]);
+    const { data: campaign, error: campErr } = await sb
+      .from("email_campaigns")
+      .select("*")
+      .eq("id", id)
+      .single();
 
-    if (campaignRes.error) throw new Error(campaignRes.error.message);
+    if (campErr || !campaign) {
+      return NextResponse.json({ error: campErr?.message || "Campaign not found." }, { status: 404 });
+    }
+
+    const camp = campaign as CampaignRecord;
+
+    // Auto-sync live returned & active counts for sent campaigns
+    if (camp.status === "sent" && camp.sent_at) {
+      const result = await syncCampaignEngagement(sb, id, { preloadedCampaign: camp });
+      return NextResponse.json({
+        campaign: result.campaign,
+        recipients: result.recipients,
+        schemaNeedsMigration: result.schemaNeedsMigration,
+      });
+    }
+
+    const { data: recipients, error: recErr } = await sb
+      .from("campaign_recipients")
+      .select("*")
+      .eq("campaign_id", id)
+      .order("sent_at", { ascending: false })
+      .limit(2000);
+
+    if (recErr) throw new Error(recErr.message);
 
     return NextResponse.json({
-      campaign: campaignRes.data,
-      recipients: recipientsRes.data ?? [],
+      campaign: { ...camp, active_count: camp.active_count ?? 0 },
+      recipients: (recipients ?? []).map((r) => ({ ...r, active_at: r.active_at ?? null })),
     });
   } catch (err) {
     console.error("[campaigns/[id] GET]", err);
@@ -40,10 +60,8 @@ export async function GET(
  * PATCH /api/campaigns/[id]
  *
  * action="sync-returned"
- *   RETURNED (visited site): any analytics_events row (all event types) after sent_at
- *   ACTIVE (solved a question): attempts or user_activity row after sent_at
- *
- *   IDs are resolved from email → real auth UUID to fix any stored ID mismatch.
+ *   RETURNED (visited site): any analytics_events row after sent_at
+ *   ACTIVE (solved a question): attempts, user_activity, test_answers, or solved analytics_events after sent_at
  *
  * (default) — arbitrary field update
  */
@@ -64,11 +82,9 @@ export async function PATCH(
 
     // ── Sync-returned ────────────────────────────────────────────────────────
     if (action === "sync-returned") {
-
-      // 1. Load campaign
       const { data: campaign, error: campErr } = await sb
         .from("email_campaigns")
-        .select("sent_at, status")
+        .select("*")
         .eq("id", id)
         .single();
 
@@ -78,158 +94,20 @@ export async function PATCH(
       if (!campaign.sent_at) {
         return NextResponse.json({ error: "Campaign has not been sent yet." }, { status: 400 });
       }
-      const sentAt = campaign.sent_at as string;
 
-      // 2. Load all sent/dry_run recipient rows
-      const { data: recipientRows, error: recErr } = await sb
-        .from("campaign_recipients")
-        .select("user_id, email")
-        .eq("campaign_id", id)
-        .in("status", ["sent", "dry_run"]);
-
-      if (recErr) throw new Error(`Loading recipients failed: ${recErr.message}`);
-      if (!recipientRows || recipientRows.length === 0) {
-        return NextResponse.json({
-          success: true, returnedCount: 0, activeCount: 0,
-          debug: "no sent recipient rows in campaign_recipients",
-        });
-      }
-
-      // 3. Resolve email → real auth UUID
-      //    The stored user_id may differ from the UUID that analytics_events /
-      //    attempts actually use. Looking up by email guarantees we get the
-      //    correct UUID regardless of what was stored during send.
-      const emails = [...new Set(
-        recipientRows.map((r) => ((r.email as string) ?? "").toLowerCase()).filter(Boolean)
-      )];
-
-      // listUsers returns up to 1000 per page — page through if needed
-      let authPage = 1;
-      const allAuthUsers: Array<{ id: string; email?: string }> = [];
-      while (true) {
-        const { data: authData } = await sb.auth.admin.listUsers({ page: authPage, perPage: 1000 });
-        const batch = authData?.users ?? [];
-        allAuthUsers.push(...batch);
-        if (batch.length < 1000) break;
-        authPage++;
-      }
-
-      const emailToAuthId = new Map<string, string>();
-      allAuthUsers.forEach((u) => {
-        if (u.email) emailToAuthId.set(u.email.toLowerCase(), u.id);
+      const result = await syncCampaignEngagement(sb, id, {
+        preloadedCampaign: campaign as CampaignRecord,
+        forceUpdate: true,
       });
-
-      // Build canonical user IDs: real auth UUID where known, stored ID as fallback
-      const canonicalIds: string[] = [];
-      // Map: stored user_id → canonical auth UUID (for updating recipient rows)
-      const storedToCanonical = new Map<string, string>();
-
-      recipientRows.forEach((r) => {
-        const email = ((r.email as string) ?? "").toLowerCase();
-        const stored = r.user_id as string;
-        const real = emailToAuthId.get(email);
-        const canonical = real ?? stored;
-        if (canonical) {
-          canonicalIds.push(canonical);
-          storedToCanonical.set(stored, canonical);
-        }
-      });
-
-      const userIds = [...new Set(canonicalIds.filter((v) => v && v.length > 10))];
-
-      if (userIds.length === 0) {
-        return NextResponse.json({
-          success: true, returnedCount: 0, activeCount: 0,
-          debug: "could not resolve any user IDs — check that emails match auth.users",
-        });
-      }
-
-      // 4. Query activity in chunks of 50 (safe PostgREST URL length)
-      const CHUNK = 50;
-      const returnedIds = new Set<string>(); // visited site (any analytics_events)
-      const activeIds   = new Set<string>(); // solved a question
-
-      for (let i = 0; i < userIds.length; i += CHUNK) {
-        const chunk = userIds.slice(i, i + CHUNK);
-
-        const [aeRes, attRes, uaRes] = await Promise.all([
-          // RETURNED: any analytics_events row — includes website_visit, page_view, etc.
-          sb.from("analytics_events")
-            .select("student_id")
-            .in("student_id", chunk)
-            .gt("ts", sentAt)
-            .limit(500),
-
-          // ACTIVE: answered a question (attempts table)
-          sb.from("attempts")
-            .select("student_id")
-            .in("student_id", chunk)
-            .gt("created_at", sentAt)
-            .limit(500),
-
-          // ACTIVE: answered a question (user_activity table, different user_id col)
-          sb.from("user_activity")
-            .select("user_id")
-            .in("user_id", chunk)
-            .gt("answered_at", sentAt)
-            .limit(500),
-        ]);
-
-        (aeRes.data  ?? []).forEach((r) => { if (r.student_id) returnedIds.add(r.student_id); });
-        (attRes.data ?? []).forEach((r) => { if (r.student_id) activeIds.add(r.student_id); });
-        (uaRes.data  ?? []).forEach((r) => { if (r.user_id)    activeIds.add(r.user_id); });
-      }
-
-      // Active users are also returned
-      activeIds.forEach((uid) => returnedIds.add(uid));
-
-      const returnedCount = returnedIds.size;
-      const activeCount   = activeIds.size;
-      const now = new Date().toISOString();
-
-      // 5. Write returned_at / active_at back to campaign_recipients rows.
-      //    Match on user_id OR on email because stored IDs may differ.
-      //    Build sets of STORED IDs that correspond to returned/active canonical IDs.
-      const returnedStoredIds = [...storedToCanonical.entries()]
-        .filter(([, canon]) => returnedIds.has(canon))
-        .map(([stored]) => stored);
-      const activeStoredIds = [...storedToCanonical.entries()]
-        .filter(([, canon]) => activeIds.has(canon))
-        .map(([stored]) => stored);
-
-      // Also include the canonical IDs themselves in case stored_id === canonical
-      const returnedAllIds = [...new Set([...returnedStoredIds, ...returnedIds])];
-      const activeAllIds   = [...new Set([...activeStoredIds,   ...activeIds])];
-
-      for (let i = 0; i < returnedAllIds.length; i += CHUNK) {
-        await sb.from("campaign_recipients")
-          .update({ returned_at: now })
-          .eq("campaign_id", id)
-          .in("user_id", returnedAllIds.slice(i, i + CHUNK));
-      }
-      for (let i = 0; i < activeAllIds.length; i += CHUNK) {
-        await sb.from("campaign_recipients")
-          .update({ active_at: now })
-          .eq("campaign_id", id)
-          .in("user_id", activeAllIds.slice(i, i + CHUNK));
-      }
-
-      // 6. Update campaign aggregate counts
-      const { data: updatedCampaign, error: updErr } = await sb
-        .from("email_campaigns")
-        .update({ returned_count: returnedCount, active_count: activeCount, updated_at: now })
-        .eq("id", id)
-        .select()
-        .single();
-
-      if (updErr) throw new Error(updErr.message);
 
       return NextResponse.json({
         success: true,
-        returnedCount,
-        activeCount,
-        totalRecipients: userIds.length,
-        campaign: updatedCampaign,
+        returnedCount: result.returnedCount,
+        activeCount: result.activeCount,
+        totalRecipients: result.totalRecipients,
+        campaign: result.campaign,
+        schemaNeedsMigration: result.schemaNeedsMigration,
+        ...(result.debug ? { debug: result.debug } : {}),
       });
     }
 
@@ -243,7 +121,6 @@ export async function PATCH(
 
     if (error) throw new Error(error.message);
     return NextResponse.json({ success: true, campaign: data });
-
   } catch (err) {
     console.error("[campaigns/[id] PATCH]", err);
     return NextResponse.json({ error: String(err) }, { status: 500 });
