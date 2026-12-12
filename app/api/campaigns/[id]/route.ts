@@ -89,27 +89,22 @@ export async function PATCH(
 
       const userIds = recipientRows.map((r) => r.user_id as string).filter(Boolean);
 
-      // Both real activity tables use "student_id" — not "user_id"
-      // analytics_events: student_id, ts
-      // attempts:         student_id, created_at
-      const [evtRes, attRes] = await Promise.all([
-        sb
-          .from("analytics_events")
-          .select("student_id")
-          .in("student_id", userIds)
-          .gt("ts", sentAt)
-          .limit(10000),
-        sb
+      // Count as "returned" only users who solved at least one question after the email
+      // (attempts table: student_id, created_at — one row per answered question)
+      // Process in chunks of 100 to avoid Supabase .in() limits
+      const CHUNK = 100;
+      const returnedUserIds = new Set<string>();
+
+      for (let i = 0; i < userIds.length; i += CHUNK) {
+        const chunk = userIds.slice(i, i + CHUNK);
+        const { data: attRows } = await sb
           .from("attempts")
           .select("student_id")
-          .in("student_id", userIds)
+          .in("student_id", chunk)
           .gt("created_at", sentAt)
-          .limit(10000),
-      ]);
-
-      const returnedUserIds = new Set<string>();
-      (evtRes.data ?? []).forEach((r) => { if (r.student_id) returnedUserIds.add(r.student_id); });
-      (attRes.data ?? []).forEach((r) => { if (r.student_id) returnedUserIds.add(r.student_id); });
+          .limit(5000);
+        (attRows ?? []).forEach((r) => { if (r.student_id) returnedUserIds.add(r.student_id); });
+      }
 
       const returnedCount = returnedUserIds.size;
       const returnedAt = new Date().toISOString();
