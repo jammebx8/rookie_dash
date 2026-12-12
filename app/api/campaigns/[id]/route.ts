@@ -5,7 +5,7 @@ export const dynamic = "force-dynamic";
 
 const ADMIN_SECRET = process.env.ADMIN_PASS_GRANT_SECRET || "Lynx007@tiger";
 
-/** GET /api/campaigns/[id]  — fetch a single campaign with its recipient log */
+/** GET /api/campaigns/[id]  — fetch campaign + full recipient log */
 export async function GET(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -39,9 +39,26 @@ export async function GET(
 /**
  * PATCH /api/campaigns/[id]
  *
- * Two modes (determined by body):
- *   1. action="sync-returned"  — counts how many sent recipients have activity after sent_at
- *   2. (default)               — arbitrary field update (admin password required)
+ * action="sync-returned"
+ *   Counts two separate signals for every sent recipient:
+ *
+ *   RETURNED (visited website):
+ *     Any row in analytics_events with student_id = user_id AND ts > sent_at
+ *     This includes website_visit, page_view, session_started — all of them.
+ *     "They opened the app / visited the site."
+ *
+ *   ACTIVE (solved a question):
+ *     Any row in attempts (student_id, created_at > sent_at)
+ *     OR user_activity (user_id, answered_at > sent_at)
+ *     "They actually practised."
+ *
+ * Updates:
+ *   email_campaigns.returned_count  = # returned users
+ *   email_campaigns.active_count    = # active users
+ *   campaign_recipients.returned_at = timestamp for returned users
+ *   campaign_recipients.active_at   = timestamp for active users
+ *
+ * (default) — arbitrary field update
  */
 export async function PATCH(
   req: NextRequest,
@@ -60,7 +77,7 @@ export async function PATCH(
 
     // ── Sync-returned mode ───────────────────────────────────────────────────
     if (action === "sync-returned") {
-      // Load campaign to get sent_at
+      // 1. Load campaign
       const { data: campaign, error: campErr } = await sb
         .from("email_campaigns")
         .select("sent_at, status")
@@ -76,52 +93,115 @@ export async function PATCH(
 
       const sentAt = campaign.sent_at as string;
 
-      // Get all successfully sent recipient emails for this campaign
-      const { data: recipientRows } = await sb
+      // 2. Load all sent recipients
+      const { data: recipientRows, error: recErr } = await sb
         .from("campaign_recipients")
         .select("id, user_id, email")
         .eq("campaign_id", id)
-        .eq("status", "sent");
+        .in("status", ["sent", "dry_run"]);
 
+      if (recErr) throw new Error(`Loading recipients failed: ${recErr.message}`);
       if (!recipientRows || recipientRows.length === 0) {
-        return NextResponse.json({ success: true, returnedCount: 0, campaign: null });
+        return NextResponse.json({
+          success: true,
+          returnedCount: 0,
+          activeCount: 0,
+          debug: "no sent recipient rows found in campaign_recipients",
+        });
       }
 
-      const userIds = recipientRows.map((r) => r.user_id as string).filter(Boolean);
+      // Deduplicate user IDs
+      const userIds = [...new Set(
+        recipientRows.map((r) => r.user_id as string).filter((v) => v && v.length > 10)
+      )];
 
-      // Count as "returned" only users who solved at least one question after the email
-      // (attempts table: student_id, created_at — one row per answered question)
-      // Process in chunks of 100 to avoid Supabase .in() limits
-      const CHUNK = 100;
+      if (userIds.length === 0) {
+        return NextResponse.json({
+          success: true,
+          returnedCount: 0,
+          activeCount: 0,
+          debug: "user_id is blank on all recipient rows — IDs were not saved during send",
+        });
+      }
+
+      // 3. Query in chunks of 50 (safe URL length for Supabase PostgREST)
+      const CHUNK = 50;
+      // returned = visited the website/app (any analytics_events row)
       const returnedUserIds = new Set<string>();
+      // active   = solved a question (attempts or user_activity)
+      const activeUserIds = new Set<string>();
 
       for (let i = 0; i < userIds.length; i += CHUNK) {
         const chunk = userIds.slice(i, i + CHUNK);
-        const { data: attRows } = await sb
-          .from("attempts")
-          .select("student_id")
-          .in("student_id", chunk)
-          .gt("created_at", sentAt)
-          .limit(5000);
-        (attRows ?? []).forEach((r) => { if (r.student_id) returnedUserIds.add(r.student_id); });
+
+        const [aeRes, attRes, actRes] = await Promise.all([
+          // ── RETURNED: ANY analytics_events row after sent_at ──────────────
+          // Includes website_visit, page_view, session_started etc.
+          // If the student opened the app or website, they appear here.
+          sb
+            .from("analytics_events")
+            .select("student_id")
+            .in("student_id", chunk)
+            .gt("ts", sentAt)
+            .limit(500),
+
+          // ── ACTIVE: answered a question via attempts table ─────────────────
+          sb
+            .from("attempts")
+            .select("student_id")
+            .in("student_id", chunk)
+            .gt("created_at", sentAt)
+            .limit(500),
+
+          // ── ACTIVE: answered a question via user_activity table ───────────
+          sb
+            .from("user_activity")
+            .select("user_id")
+            .in("user_id", chunk)
+            .gt("answered_at", sentAt)
+            .limit(500),
+        ]);
+
+        (aeRes.data ?? []).forEach((r) => { if (r.student_id) returnedUserIds.add(r.student_id); });
+        (attRes.data ?? []).forEach((r) => { if (r.student_id) activeUserIds.add(r.student_id); });
+        (actRes.data ?? []).forEach((r) => { if (r.user_id) activeUserIds.add(r.user_id); });
       }
+
+      // Active users are also returned (they visited AND practised)
+      activeUserIds.forEach((uid) => returnedUserIds.add(uid));
 
       const returnedCount = returnedUserIds.size;
-      const returnedAt = new Date().toISOString();
+      const activeCount = activeUserIds.size;
+      const now = new Date().toISOString();
 
-      // Mark returned_at on each returned recipient row
-      if (returnedUserIds.size > 0) {
+      // 4. Write returned_at and active_at back to campaign_recipients rows
+      const returnedArr = [...returnedUserIds];
+      const activeArr   = [...activeUserIds];
+
+      for (let i = 0; i < returnedArr.length; i += CHUNK) {
         await sb
           .from("campaign_recipients")
-          .update({ returned_at: returnedAt })
+          .update({ returned_at: now })
           .eq("campaign_id", id)
-          .in("user_id", [...returnedUserIds]);
+          .in("user_id", returnedArr.slice(i, i + CHUNK));
       }
 
-      // Update aggregate on the campaign
+      for (let i = 0; i < activeArr.length; i += CHUNK) {
+        await sb
+          .from("campaign_recipients")
+          .update({ active_at: now })
+          .eq("campaign_id", id)
+          .in("user_id", activeArr.slice(i, i + CHUNK));
+      }
+
+      // 5. Update aggregate counts on the campaign
       const { data: updatedCampaign, error: updErr } = await sb
         .from("email_campaigns")
-        .update({ returned_count: returnedCount, updated_at: returnedAt })
+        .update({
+          returned_count: returnedCount,
+          active_count: activeCount,
+          updated_at: now,
+        })
         .eq("id", id)
         .select()
         .single();
@@ -131,6 +211,8 @@ export async function PATCH(
       return NextResponse.json({
         success: true,
         returnedCount,
+        activeCount,
+        totalRecipients: userIds.length,
         campaign: updatedCampaign,
       });
     }
@@ -151,7 +233,7 @@ export async function PATCH(
   }
 }
 
-/** DELETE /api/campaigns/[id]  — delete a draft campaign */
+/** DELETE /api/campaigns/[id] */
 export async function DELETE(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }

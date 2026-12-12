@@ -16,11 +16,16 @@ create table if not exists public.email_campaigns (
   delivered_count integer not null default 0,
   failed_count    integer not null default 0,
   opened_count    integer not null default 0,
-  returned_count  integer not null default 0,   -- users who came back after email
+  returned_count  integer not null default 0,   -- visited website after email
+  active_count    integer not null default 0,   -- solved at least one question after email
   sent_at         timestamptz,
   created_at      timestamptz not null default now(),
   updated_at      timestamptz not null default now()
 );
+
+-- If the table already exists, add the new column safely
+alter table public.email_campaigns
+  add column if not exists active_count integer not null default 0;
 
 -- Per-recipient send log
 create table if not exists public.campaign_recipients (
@@ -32,9 +37,14 @@ create table if not exists public.campaign_recipients (
   status       text not null default 'sent',   -- sent | failed | dry_run
   error_msg    text,
   sent_at      timestamptz not null default now(),
-  returned_at  timestamptz,                    -- set when user becomes active after the email
-  opened_at    timestamptz                     -- future: webhook / pixel tracking
+  returned_at  timestamptz,   -- set when user visits website after email
+  active_at    timestamptz,   -- set when user solves a question after email
+  opened_at    timestamptz    -- future: pixel/webhook tracking
 );
+
+-- If the table already exists, add the new column safely
+alter table public.campaign_recipients
+  add column if not exists active_at timestamptz;
 
 -- Indexes
 create index if not exists idx_campaign_recipients_campaign_id on public.campaign_recipients(campaign_id);

@@ -55,7 +55,8 @@ interface Campaign {
   sent_count: number;
   failed_count: number;
   opened_count: number;
-  returned_count: number;
+  returned_count: number;  // visited website/app after email
+  active_count: number;    // solved a question after email
   sent_at: string | null;
   created_at: string;
   updated_at: string;
@@ -70,7 +71,8 @@ interface CampaignRecipient {
   status: "sent" | "failed" | "dry_run";
   error_msg: string | null;
   sent_at: string;
-  returned_at: string | null;
+  returned_at: string | null;  // visited website/app
+  active_at: string | null;    // solved a question
 }
 
 type View = "list" | "compose" | "detail";
@@ -461,8 +463,13 @@ function CampaignListView({
                       </span>
                     )}
                     {c.returned_count > 0 && (
-                      <span className="text-[11px] text-emerald-600 flex items-center gap-1">
+                      <span className="text-[11px] text-sky-600 flex items-center gap-1">
                         <UserCheck size={11} /> {c.returned_count} returned
+                      </span>
+                    )}
+                    {(c.active_count ?? 0) > 0 && (
+                      <span className="text-[11px] text-emerald-600 flex items-center gap-1">
+                        <Zap size={11} /> {c.active_count} active
                       </span>
                     )}
                     <span className="text-[11px] text-slate-400 flex items-center gap-1">
@@ -1072,7 +1079,7 @@ function CampaignDetailView({
   const [recipients, setRecipients] = useState<CampaignRecipient[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"all" | "sent" | "failed" | "returned">("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "sent" | "failed" | "returned" | "active">("all");
   const [syncing, setSyncing] = useState(false);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -1122,9 +1129,14 @@ function CampaignDetailView({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
-      setSyncMsg(
-        `Synced: ${data.returnedCount} recipient(s) became active on Rookie after the email was sent.`
-      );
+
+      if (data.debug) {
+        setSyncMsg(`⚠ ${data.debug} — check /api/campaigns/${campaign.id}/debug?adminPassword=... for details.`);
+      } else {
+        setSyncMsg(
+          `Synced: ${data.returnedCount} returned (visited site) · ${data.activeCount} active (solved a question) — out of ${data.totalRecipients} recipients.`
+        );
+      }
       load();
     } catch (e) {
       setError(`Sync failed: ${e}`);
@@ -1138,36 +1150,43 @@ function CampaignDetailView({
       r.email.toLowerCase().includes(search.toLowerCase()) ||
       r.name.toLowerCase().includes(search.toLowerCase());
     const matchStatus =
-      statusFilter === "all"
-        ? true
-        : statusFilter === "returned"
-        ? !!r.returned_at
-        : r.status === statusFilter;
+      statusFilter === "all"      ? true
+      : statusFilter === "returned" ? !!r.returned_at
+      : statusFilter === "active"   ? !!r.active_at
+      : statusFilter === "failed"   ? r.status === "failed"
+      : r.status === statusFilter;
     return matchSearch && matchStatus;
   });
 
-  const sentTotal = recipients.filter((r) => r.status === "sent" || r.status === "dry_run").length;
-  const failedTotal = recipients.filter((r) => r.status === "failed").length;
+  const sentTotal     = recipients.filter((r) => r.status === "sent" || r.status === "dry_run").length;
+  const failedTotal   = recipients.filter((r) => r.status === "failed").length;
   const returnedTotal = recipients.filter((r) => !!r.returned_at).length;
-  const returnRate = sentTotal > 0 ? ((campaign.returned_count / sentTotal) * 100).toFixed(1) : "0";
+  const activeTotal   = recipients.filter((r) => !!r.active_at).length;
+  const returnRate    = sentTotal > 0 ? ((campaign.returned_count / sentTotal) * 100).toFixed(1) : "0";
+  const activeRate    = sentTotal > 0 ? (((campaign.active_count ?? 0) / sentTotal) * 100).toFixed(1) : "0";
 
   return (
     <div className="space-y-6">
       {/* Stats row */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         {[
-          { label: "Sent", value: campaign.sent_count, icon: Send, color: "text-sky-600", bg: "bg-sky-50 dark:bg-sky-950/40" },
-          { label: "Failed", value: campaign.failed_count, icon: UserX, color: "text-rose-600", bg: "bg-rose-50 dark:bg-rose-950/40" },
-          { label: "Returned", value: campaign.returned_count, icon: UserCheck, color: "text-emerald-600", bg: "bg-emerald-50 dark:bg-emerald-950/40" },
-          { label: "Return Rate", value: `${returnRate}%`, icon: BarChart3, color: "text-violet-600", bg: "bg-violet-50 dark:bg-violet-950/40" },
-        ].map(({ label, value, icon: Icon, color, bg }) => (
+          { label: "Sent",        value: campaign.sent_count,           icon: Send,      color: "text-sky-600",     bg: "bg-sky-50 dark:bg-sky-950/40"     },
+          { label: "Failed",      value: campaign.failed_count,         icon: UserX,     color: "text-rose-600",    bg: "bg-rose-50 dark:bg-rose-950/40"   },
+          { label: "Returned",    value: campaign.returned_count,       icon: UserCheck, color: "text-sky-600",     bg: "bg-sky-50 dark:bg-sky-950/40",
+            sub: "Visited site" },
+          { label: "Active",      value: campaign.active_count ?? 0,    icon: Zap,       color: "text-emerald-600", bg: "bg-emerald-50 dark:bg-emerald-950/40",
+            sub: "Solved a Q" },
+          { label: "Return %",    value: `${returnRate}%`,              icon: BarChart3, color: "text-violet-600",  bg: "bg-violet-50 dark:bg-violet-950/40" },
+          { label: "Active %",    value: `${activeRate}%`,              icon: BarChart3, color: "text-amber-600",   bg: "bg-amber-50 dark:bg-amber-950/40"  },
+        ].map(({ label, value, icon: Icon, color, bg, sub }) => (
           <div key={label} className={`${CARD} p-4 flex items-center gap-3`}>
-            <div className={`w-9 h-9 rounded-xl ${bg} flex items-center justify-center ${color}`}>
+            <div className={`w-9 h-9 rounded-xl ${bg} flex items-center justify-center ${color} shrink-0`}>
               <Icon size={18} />
             </div>
-            <div>
-              <div className="text-xl font-bold text-slate-900 dark:text-white">{value}</div>
-              <div className="text-xs text-slate-500 dark:text-slate-400">{label}</div>
+            <div className="min-w-0">
+              <div className="text-xl font-bold text-slate-900 dark:text-white leading-tight">{value}</div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight">{label}</div>
+              {sub && <div className="text-[10px] text-slate-400 dark:text-slate-500 leading-tight">{sub}</div>}
             </div>
           </div>
         ))}
@@ -1229,17 +1248,25 @@ function CampaignDetailView({
             Recipients ({recipients.length})
           </h3>
           <div className="flex gap-2 flex-wrap">
-            {(["all", "sent", "failed", "returned"] as const).map((f) => (
+            {(["all", "sent", "failed", "returned", "active"] as const).map((f) => (
               <button
                 key={f}
                 onClick={() => setStatusFilter(f)}
                 className={`px-3 py-1 text-xs font-semibold rounded-lg transition-colors capitalize ${
                   statusFilter === f
-                    ? "bg-sky-500 text-white"
+                    ? f === "active" ? "bg-emerald-500 text-white"
+                      : f === "returned" ? "bg-sky-500 text-white"
+                      : "bg-sky-500 text-white"
                     : "bg-slate-100 dark:bg-white/5 text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-white/10"
                 }`}
               >
-                {f} {f === "all" ? `(${recipients.length})` : f === "sent" ? `(${sentTotal})` : f === "failed" ? `(${failedTotal})` : `(${returnedTotal})`}
+                {f === "returned" ? "Returned (site)" : f === "active" ? "Active (Q solved)" : f}
+                {" "}
+                {f === "all"      ? `(${recipients.length})`
+                : f === "sent"    ? `(${sentTotal})`
+                : f === "failed"  ? `(${failedTotal})`
+                : f === "returned"? `(${returnedTotal})`
+                :                   `(${activeTotal})`}
               </button>
             ))}
             <div className="relative">
@@ -1270,7 +1297,8 @@ function CampaignDetailView({
                   <th className="py-2 px-3">Recipient</th>
                   <th className="py-2 px-3">Status</th>
                   <th className="py-2 px-3">Sent At</th>
-                  <th className="py-2 px-3">Returned</th>
+                  <th className="py-2 px-3">Returned (site)</th>
+                  <th className="py-2 px-3">Active (Q solved)</th>
                   <th className="py-2 px-3">Error</th>
                 </tr>
               </thead>
@@ -1302,16 +1330,27 @@ function CampaignDetailView({
                     <td className="py-2.5 px-3 text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
                       {fmtDate(r.sent_at)}
                     </td>
+                    {/* Returned = visited site */}
                     <td className="py-2.5 px-3">
                       {r.returned_at ? (
-                        <span className="text-[11px] text-emerald-600 font-medium flex items-center gap-1">
+                        <span className="text-[11px] text-sky-600 font-medium flex items-center gap-1">
                           <UserCheck size={11} /> {fmtDate(r.returned_at)}
                         </span>
                       ) : (
-                        <span className="text-[11px] text-slate-400">—</span>
+                        <span className="text-[11px] text-slate-300 dark:text-slate-600">—</span>
                       )}
                     </td>
-                    <td className="py-2.5 px-3 text-[11px] text-rose-500 max-w-[200px] truncate">
+                    {/* Active = solved a question */}
+                    <td className="py-2.5 px-3">
+                      {r.active_at ? (
+                        <span className="text-[11px] text-emerald-600 font-medium flex items-center gap-1">
+                          <Zap size={11} /> {fmtDate(r.active_at)}
+                        </span>
+                      ) : (
+                        <span className="text-[11px] text-slate-300 dark:text-slate-600">—</span>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3 text-[11px] text-rose-500 max-w-[180px] truncate">
                       {r.error_msg ?? "—"}
                     </td>
                   </tr>
