@@ -537,6 +537,38 @@ function ComposeView({
   const [showHtmlPreview, setShowHtmlPreview] = useState(false);
   const [htmlTab, setHtmlTab] = useState<"html" | "plain">("html");
 
+  // Sender account config
+  const [defaultSender, setDefaultSender] = useState<{
+    email: string;
+    name: string;
+    hasPassword: boolean;
+  } | null>(null);
+  const [fromEmail, setFromEmail] = useState("");
+  const [fromName, setFromName] = useState("");
+  const [gmailPassword, setGmailPassword] = useState("");
+  const [showGmailPassword, setShowGmailPassword] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/campaigns/sender")
+      .then((res) => res.json())
+      .then((data) => {
+        if (cancelled) return;
+        const def = {
+          email: (data.defaultEmail as string) || "",
+          name: (data.defaultName as string) || "Rookie",
+          hasPassword: Boolean(data.hasDefaultPassword),
+        };
+        setDefaultSender(def);
+        setFromEmail((prev) => prev || def.email);
+        setFromName((prev) => prev || def.name);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // Send state
   const [creating, setCreating] = useState(false);
   const [sending, setSending] = useState(false);
@@ -598,6 +630,16 @@ function ComposeView({
 
   const selectedList = users.filter((u) => selectedUsers.has(u.userId));
 
+  const trimmedFromEmail = fromEmail.trim();
+  const isDefaultSenderEmail = Boolean(
+    defaultSender?.email &&
+      trimmedFromEmail.toLowerCase() === defaultSender.email.toLowerCase()
+  );
+  const hasEnvPasswordForSender =
+    isDefaultSenderEmail && Boolean(defaultSender?.hasPassword);
+  const passwordRequired = !dryRun && !hasEnvPasswordForSender;
+  const isMissingRequiredPassword = passwordRequired && !gmailPassword.trim();
+
   const handleSend = async () => {
     setError(null);
     setSuccess(null);
@@ -605,12 +647,28 @@ function ComposeView({
     abortRef.current = false;
 
     if (!adminPassword) { setError("Enter admin password first."); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedFromEmail)) {
+      setError("Enter a valid sender Gmail ID.");
+      return;
+    }
+    if (isMissingRequiredPassword) {
+      setError(`Enter the Gmail App Password for ${trimmedFromEmail}.`);
+      return;
+    }
     if (!name.trim()) { setError("Campaign name is required."); return; }
     if (!subject.trim()) { setError("Email subject is required."); return; }
     if (!htmlBody.trim()) { setError("HTML body is required."); return; }
     if (selectedList.length === 0) { setError("Select at least one recipient."); return; }
 
-    if (!dryRun && !confirm(`Send this email to ${selectedList.length} user(s)? This action cannot be undone.`)) return;
+    const resolvedFromName = fromName.trim() || defaultSender?.name || "Rookie";
+    if (
+      !dryRun &&
+      !confirm(
+        `Send this email from ${resolvedFromName} <${trimmedFromEmail}> to ${selectedList.length} user(s)? This action cannot be undone.`
+      )
+    ) {
+      return;
+    }
 
     setCreating(true);
     let campaignId: string;
@@ -647,10 +705,12 @@ function ComposeView({
 
     let totalSent = 0;
     let totalFailed = 0;
+    let currentBatchIdx = 0;
     setBatchProgress({ done: 0, total: allRecipients.length, sent: 0, failed: 0 });
 
     try {
       for (let batchIdx = 0; batchIdx < batches.length; batchIdx++) {
+        currentBatchIdx = batchIdx;
         if (abortRef.current) {
           setError(`Cancelled after ${totalSent} sent.`);
           break;
@@ -669,6 +729,9 @@ function ComposeView({
             recipients: batch,
             isFirstBatch,
             isLastBatch,
+            fromEmail: trimmedFromEmail,
+            fromName: resolvedFromName,
+            ...(gmailPassword.trim() ? { gmailPassword: gmailPassword.trim() } : {}),
           }),
         });
 
@@ -699,6 +762,14 @@ function ComposeView({
         if (!dryRun) setTimeout(onCreated, 2000);
       }
     } catch (e) {
+      if (currentBatchIdx === 0 && totalSent === 0 && totalFailed === 0) {
+        // Clean up unused draft if batch 0 failed before sending (e.g. wrong Gmail password)
+        fetch(`/api/campaigns/${campaignId}`, {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ adminPassword }),
+        }).catch(() => {});
+      }
       setError(`Send failed: ${e}. ${totalSent} emails were sent before this error.`);
     } finally {
       setSending(false);
@@ -967,6 +1038,103 @@ function ComposeView({
           </div>
         </div>
 
+        {/* Sender Gmail Account */}
+        <div className={`${CARD} p-5 space-y-4`}>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
+              <Mail size={16} className="text-sky-500" /> Sender Gmail Account
+            </div>
+            {defaultSender?.email && !isDefaultSenderEmail && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFromEmail(defaultSender.email);
+                  setFromName(defaultSender.name);
+                  setGmailPassword("");
+                }}
+                className="flex items-center gap-1 text-[11px] font-medium text-sky-600 hover:text-sky-700 transition-colors"
+              >
+                <RotateCcw size={11} /> Use default ({defaultSender.email})
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1.5 uppercase tracking-wider">
+                From Gmail ID *
+              </label>
+              <input
+                type="email"
+                value={fromEmail}
+                onChange={(e) => setFromEmail(e.target.value)}
+                placeholder={defaultSender?.email || "e.g. yourname@gmail.com"}
+                className={INPUT}
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1.5 uppercase tracking-wider">
+                Sender Name
+              </label>
+              <input
+                type="text"
+                value={fromName}
+                onChange={(e) => setFromName(e.target.value)}
+                placeholder={defaultSender?.name || "Rookie"}
+                className={INPUT}
+              />
+            </div>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                Gmail App Password {passwordRequired ? "*" : ""}
+              </label>
+              {hasEnvPasswordForSender ? (
+                <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                  Optional · .env password ready
+                </span>
+              ) : dryRun ? (
+                <span className="text-[11px] font-medium text-slate-400">
+                  Optional for dry run
+                </span>
+              ) : (
+                <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                  Required for this Gmail ID
+                </span>
+              )}
+            </div>
+            <div className="relative">
+              <input
+                type={showGmailPassword ? "text" : "password"}
+                value={gmailPassword}
+                onChange={(e) => setGmailPassword(e.target.value)}
+                autoComplete="new-password"
+                placeholder={
+                  hasEnvPasswordForSender
+                    ? "Using server .env password (leave blank unless overriding)"
+                    : "Enter 16-character Gmail App Password"
+                }
+                className={`${INPUT} pr-10`}
+              />
+              <button
+                type="button"
+                onClick={() => setShowGmailPassword((v) => !v)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
+              >
+                {showGmailPassword ? <EyeOff size={14} /> : <Eye size={14} />}
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-400 mt-1.5 flex items-center gap-1">
+              <Info size={11} className="shrink-0" />
+              {hasEnvPasswordForSender
+                ? `Leave blank to send with the configured .env password for ${defaultSender?.email}.`
+                : "Use a Google App Password (Google Account → Security → 2-Step Verification → App passwords)."}
+            </p>
+          </div>
+        </div>
+
         {/* Send controls */}
         <div className={`${CARD} p-5 space-y-4`}>
           <div className="flex items-center justify-between">
@@ -1035,7 +1203,14 @@ function ComposeView({
 
           <button
             onClick={handleSend}
-            disabled={creating || sending || selectedList.length === 0 || !adminPassword}
+            disabled={
+              creating ||
+              sending ||
+              selectedList.length === 0 ||
+              !adminPassword ||
+              !trimmedFromEmail ||
+              isMissingRequiredPassword
+            }
             className={`${BTN_PRIMARY} w-full justify-center py-3`}
           >
             {creating ? (
@@ -1049,11 +1224,19 @@ function ComposeView({
             )}
           </button>
 
-          {!adminPassword && (
+          {!adminPassword ? (
             <p className="text-[11px] text-center text-amber-600">
               ⚠ Enter admin password at the top to enable sending.
             </p>
-          )}
+          ) : !trimmedFromEmail ? (
+            <p className="text-[11px] text-center text-amber-600">
+              ⚠ Enter a sender Gmail ID above to enable sending.
+            </p>
+          ) : isMissingRequiredPassword ? (
+            <p className="text-[11px] text-center text-amber-600">
+              ⚠ Enter the Gmail App Password for {trimmedFromEmail} to enable sending.
+            </p>
+          ) : null}
         </div>
       </div>
     </div>

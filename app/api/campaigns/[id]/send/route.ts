@@ -10,6 +10,7 @@ const ADMIN_SECRET = process.env.ADMIN_PASS_GRANT_SECRET || "Lynx007@tiger";
 const FROM_EMAIL = process.env.CAMPAIGN_FROM_EMAIL || "dhruvpathak2006@gmail.com";
 const FROM_NAME = process.env.CAMPAIGN_FROM_NAME || "Rookie";
 const DELAY_MS = 1500; // ms between sends within a batch
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** Personalise the HTML body by replacing {{name}} placeholders */
 function personalise(html: string, plain: string, name: string): { html: string; plain: string } {
@@ -35,6 +36,9 @@ function personalise(html: string, plain: string, name: string): { html: string;
  *   dryRun         – boolean (default false)
  *   isFirstBatch   – boolean; if true, sets campaign status to "sending"
  *   isLastBatch    – boolean; if true, marks campaign status as "sent"
+ *   fromEmail      – optional sender Gmail ID (defaults to CAMPAIGN_FROM_EMAIL)
+ *   fromName       – optional sender display name (defaults to CAMPAIGN_FROM_NAME)
+ *   gmailPassword  – optional Gmail App Password (required if custom sender or no env password)
  */
 export async function POST(
   req: NextRequest,
@@ -50,12 +54,18 @@ export async function POST(
       dryRun = false,
       isFirstBatch = false,
       isLastBatch = false,
+      fromEmail,
+      fromName,
+      gmailPassword,
     } = body as {
       adminPassword: string;
       recipients: Array<{ userId: string; email: string; name: string }>;
       dryRun?: boolean;
       isFirstBatch?: boolean;
       isLastBatch?: boolean;
+      fromEmail?: string;
+      fromName?: string;
+      gmailPassword?: string;
     };
 
     if (!adminPassword || adminPassword !== ADMIN_SECRET) {
@@ -63,6 +73,30 @@ export async function POST(
     }
     if (!recipients || !Array.isArray(recipients) || recipients.length === 0) {
       return NextResponse.json({ error: "No recipients in this batch." }, { status: 400 });
+    }
+
+    const resolvedFromEmail = (fromEmail ?? "").trim() || FROM_EMAIL;
+    const resolvedFromName = (fromName ?? "").trim() || FROM_NAME;
+    if (!EMAIL_REGEX.test(resolvedFromEmail)) {
+      return NextResponse.json({ error: "Invalid sender Gmail address." }, { status: 400 });
+    }
+
+    const isDefaultSender = resolvedFromEmail.toLowerCase() === FROM_EMAIL.toLowerCase();
+    const suppliedPassword = (gmailPassword ?? "").trim();
+    const envPassword = process.env.GMAIL_APP_PASSWORD || "";
+    const resolvedPassword = suppliedPassword || (isDefaultSender ? envPassword : "");
+
+    if (!dryRun && !resolvedPassword) {
+      if (!isDefaultSender) {
+        return NextResponse.json(
+          { error: `Gmail App Password is required when sending from ${resolvedFromEmail}.` },
+          { status: 400 }
+        );
+      }
+      return NextResponse.json(
+        { error: "GMAIL_APP_PASSWORD env variable is not set and no password was provided." },
+        { status: 500 }
+      );
     }
 
     const sb = createServerSupabaseClient();
@@ -78,6 +112,27 @@ export async function POST(
       return NextResponse.json({ error: "Campaign not found." }, { status: 404 });
     }
 
+    // Build and verify SMTP transporter before marking campaign as sending
+    const transporter = dryRun
+      ? null
+      : nodemailer.createTransport({
+          host: "smtp.gmail.com",
+          port: 587,
+          secure: false,
+          auth: { user: resolvedFromEmail, pass: resolvedPassword },
+        });
+
+    if (transporter) {
+      try {
+        await transporter.verify();
+      } catch (verifyErr) {
+        return NextResponse.json(
+          { error: `Gmail SMTP login failed for ${resolvedFromEmail}: ${String(verifyErr)}` },
+          { status: 400 }
+        );
+      }
+    }
+
     // On first batch, mark as sending
     if (isFirstBatch) {
       await sb
@@ -85,24 +140,6 @@ export async function POST(
         .update({ status: "sending", sent_at: new Date().toISOString(), updated_at: new Date().toISOString() })
         .eq("id", id);
     }
-
-    // Build SMTP transporter
-    const gmailPassword = process.env.GMAIL_APP_PASSWORD;
-    if (!gmailPassword && !dryRun) {
-      return NextResponse.json(
-        { error: "GMAIL_APP_PASSWORD env variable is not set." },
-        { status: 500 }
-      );
-    }
-
-    const transporter = dryRun
-      ? null
-      : nodemailer.createTransport({
-          host: "smtp.gmail.com",
-          port: 587,
-          secure: false,
-          auth: { user: FROM_EMAIL, pass: gmailPassword },
-        });
 
     let sentCount = 0;
     let failedCount = 0;
@@ -138,7 +175,7 @@ export async function POST(
 
       try {
         await transporter!.sendMail({
-          from: `"${FROM_NAME}" <${FROM_EMAIL}>`,
+          from: `"${resolvedFromName.replace(/"/g, '\\"')}" <${resolvedFromEmail}>`,
           to: recipient.email,
           subject: campaign.subject as string,
           text: plain,
