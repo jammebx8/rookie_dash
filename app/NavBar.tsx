@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   Sparkles,
   Mail,
+  Smartphone,
   Sun,
   Moon,
   Menu,
@@ -20,6 +21,7 @@ import { useNightOwl } from "@/lib/theme";
 
 const TABS = [
   { href: "/",             label: "Dashboard",    icon: LayoutDashboard },
+  { href: "/pwa",          label: "PWA",          icon: Smartphone      },
   { href: "/features",     label: "Features",     icon: Zap             },
   { href: "/revenue",      label: "Revenue",      icon: DollarSign      },
   { href: "/grant-pass",   label: "Grant Pass",   icon: ShieldCheck     },
