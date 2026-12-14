@@ -33,6 +33,7 @@ export async function GET() {
       streakStatsRes,
       buddyUsage,
       authUsers,
+      pwaSubsRes,
     ] = await Promise.all([
       computeTodaySolvedData(sb, todayISO),
       fetchPlatformActivitySnapshot(sb, {
@@ -55,6 +56,10 @@ export async function GET() {
       sb.from("user_streaks").select("current_streak, longest_streak"),
       computeBuddyUsage(sb),
       fetchAllAuthUsers(sb),
+      sb
+        .from("pwa_push_subscriptions")
+        .select("user_id, active, is_standalone, created_at")
+        .limit(10000),
     ]);
 
     // ── Per-query error surface ───────────────────────────────────────────────
@@ -68,6 +73,33 @@ export async function GET() {
     const orderRows  = ordersRes.data        ?? [];
     const entRows    = entitlementsRes.data  ?? [];
     const streakRows = streakStatsRes.data   ?? [];
+
+    const todayISTKey = toISTDateKey();
+    const pwaSubRows = pwaSubsRes.error ? [] : (pwaSubsRes.data ?? []);
+    const activeReminderUsers = new Set<string>();
+    const standaloneReminderUsers = new Set<string>();
+    const browserReminderUsers = new Set<string>();
+    const enabledTodayUsers = new Set<string>();
+    let activeReminderDevices = 0;
+
+    for (const s of pwaSubRows) {
+      if (!s.active || !s.user_id) continue;
+      activeReminderDevices++;
+      activeReminderUsers.add(s.user_id);
+      if (s.is_standalone) standaloneReminderUsers.add(s.user_id);
+      else browserReminderUsers.add(s.user_id);
+      if (s.created_at && toISTDateKey(s.created_at) === todayISTKey) {
+        enabledTodayUsers.add(s.user_id);
+      }
+    }
+
+    const pwaReminders = {
+      usersOn: activeReminderUsers.size,
+      standaloneUsersOn: standaloneReminderUsers.size,
+      browserUsersOn: browserReminderUsers.size,
+      activeDevices: activeReminderDevices,
+      enabledToday: enabledTodayUsers.size,
+    };
 
     // ── Paid users set ────────────────────────────────────────────────────────
     const nowIso = new Date().toISOString();
@@ -380,6 +412,7 @@ export async function GET() {
       multipleCheckoutUsers,
       tierSummary,
       buddyUsage,
+      pwaReminders,
       _debug: {
         attemptsTotal:       allSnapshot.counts.attempts,
         ...todaySolved.counts,

@@ -294,8 +294,15 @@ export async function GET(req: NextRequest) {
     // Merge standalone / subscribed users from pwa_push_subscriptions
     const activeSubs = subsRows.filter((s) => s.active);
     const subBuddyByUser = new Map<string, string>();
+    const activeReminderUserSet = new Set<string>();
+    const activeStandaloneReminderUserSet = new Set<string>();
+    const activeBrowserReminderUserSet = new Set<string>();
+    const allTimeReminderUserSet = new Set<string>();
+    const enabledTodayReminderUserSet = new Set<string>();
+
     for (const s of subsRows) {
       considerLaunchTs(s.created_at);
+      allTimeReminderUserSet.add(s.user_id);
       if (s.is_standalone) {
         pwaInstalledUserIds.add(s.user_id);
         pwaInstalledKeys.add(s.user_id);
@@ -303,6 +310,12 @@ export async function GET(req: NextRequest) {
       }
       if (s.active) {
         pwaUserIds.add(s.user_id);
+        activeReminderUserSet.add(s.user_id);
+        if (s.is_standalone) activeStandaloneReminderUserSet.add(s.user_id);
+        else activeBrowserReminderUserSet.add(s.user_id);
+        if (toISTDateKey(s.created_at) === todayIST) {
+          enabledTodayReminderUserSet.add(s.user_id);
+        }
         if (!pwaPlatformByUser.has(s.user_id)) pwaPlatformByUser.set(s.user_id, s.platform);
         subBuddyByUser.set(s.user_id, s.buddy_id || "4");
       }
@@ -502,8 +515,8 @@ export async function GET(req: NextRequest) {
         practiced: 0,
       });
     }
-    for (const s of activeSubs) {
-      const bid = (s.buddy_id && s.buddy_id in BUDDY_VOICES ? s.buddy_id : "4") as BuddyId;
+    for (const [, rawBid] of subBuddyByUser.entries()) {
+      const bid = (rawBid in BUDDY_VOICES ? rawBid : "4") as BuddyId;
       byBuddyMap.get(bid)!.subscribers += 1;
     }
     for (const n of sentNotifs) {
@@ -828,8 +841,14 @@ export async function GET(req: NextRequest) {
       },
 
       notifications: {
-        activeSubscribers: activeSubs.length,
-        totalSubscribersAllTime: subsRows.length,
+        reminderUsersOn: activeReminderUserSet.size,
+        reminderStandaloneUsersOn: activeStandaloneReminderUserSet.size,
+        reminderBrowserUsersOn: activeBrowserReminderUserSet.size,
+        remindersEnabledToday: enabledTodayReminderUserSet.size,
+        reminderOptInRatePct: pct(activeReminderUserSet.size, Math.max(pwaUserIds.size, activeReminderUserSet.size)),
+        activeDevices: activeSubs.length,
+        activeSubscribers: activeReminderUserSet.size,
+        totalSubscribersAllTime: allTimeReminderUserSet.size,
         pushDeniedCount,
         pushUnsubscribedCount,
         totalSent: sentNotifs.length,

@@ -36,6 +36,7 @@ import {
   Monitor,
   Globe,
   Phone,
+  Bell,
 } from "lucide-react";
 import { AiBuddyUsageCard } from "@/app/components/AiBuddyUsageCard";
 import { PageDropoffPanel } from "@/app/components/PageDropoffPanel";
@@ -138,6 +139,13 @@ interface MetricsData {
   weeklyActivity: WeekDay[];
   recentUsers: RecentUser[];
   buddyUsage?: BuddyUsageSummary;
+  pwaReminders?: {
+    usersOn: number;
+    standaloneUsersOn: number;
+    browserUsersOn: number;
+    activeDevices: number;
+    enabledToday: number;
+  };
   multipleCheckoutUsers?: {
     totalOpeners: number;
     multiOpenersCount: number;
@@ -915,12 +923,22 @@ export default function DashboardPage() {
           </div>
         )}
 
-        {/* ── Row 2: DAU / WAU / MAU + Stickiness ── */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        {/* ── Row 2: DAU / WAU / MAU + Stickiness + PWA Reminders ── */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
           <StatCard icon={Activity}   label="DAU"        value={loading ? "—" : (engagement?.dau ?? 0)} sub="active users today"       accent="green"   loading={loading} />
           <StatCard icon={BarChart2}  label="WAU"        value={loading ? "—" : (engagement?.wau ?? 0)} sub="last 7 days"              accent="indigo"  loading={loading} />
           <StatCard icon={TrendingUp} label="MAU"        value={loading ? "—" : (engagement?.mau ?? 0)} sub="last 30 days"             accent="default" loading={loading} />
           <StatCard icon={Zap}        label="Stickiness" value={loading ? "—" : `${engagement?.stickiness ?? 0}%`} sub="DAU / MAU · engagement depth" accent={(engagement?.stickiness ?? 0) >= 20 ? "green" : "amber"} loading={loading} />
+          <Link href="/pwa" className="block rounded-[16px] focus:outline-none focus:ring-2 focus:ring-sky-500">
+            <StatCard
+              icon={Bell}
+              label="PWA Reminders On"
+              value={loading ? "—" : (metrics?.pwaReminders?.usersOn ?? 0)}
+              sub={`${metrics?.pwaReminders?.standaloneUsersOn ?? 0} installed PWA · ${metrics?.pwaReminders?.enabledToday ?? 0} today`}
+              accent="amber"
+              loading={loading}
+            />
+          </Link>
         </div>
 
         {/* ── Device Breakdown & Website Traffic ── */}

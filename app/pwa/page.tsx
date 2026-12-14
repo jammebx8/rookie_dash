@@ -78,6 +78,12 @@ interface PwaDashboardData {
     buddyUsage: BuddyUsageSummary;
   };
   notifications: {
+    reminderUsersOn: number;
+    reminderStandaloneUsersOn: number;
+    reminderBrowserUsersOn: number;
+    remindersEnabledToday: number;
+    reminderOptInRatePct: number;
+    activeDevices: number;
     activeSubscribers: number;
     totalSubscribersAllTime: number;
     pushDeniedCount: number;
@@ -468,9 +474,9 @@ export default function PwaDashboardPage() {
               />
               <KpiCard
                 icon={Bell}
-                label="Push Subscribers"
-                value={data.notifications.activeSubscribers}
-                sub={`${data.notifications.pushDeniedCount} denied · ${data.notifications.pushUnsubscribedCount} paused`}
+                label="Users with Reminders On"
+                value={data.notifications.reminderUsersOn}
+                sub={`${data.notifications.reminderStandaloneUsersOn} in installed PWA · ${data.notifications.reminderBrowserUsersOn} browser · ${data.notifications.activeDevices} devices`}
                 tone="amber"
               />
             </div>
@@ -541,6 +547,9 @@ export default function PwaDashboardPage() {
                       </div>
                     ))}
                   </div>
+                  <p className="mt-2.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    Reminders opt-in: <strong className="text-slate-800 dark:text-slate-200">{data.notifications.reminderOptInRatePct}%</strong> of PWA users ({data.notifications.remindersEnabledToday} turned on today · {data.notifications.pushDeniedCount} denied · {data.notifications.pushUnsubscribedCount} paused)
+                  </p>
                 </div>
               </div>
 
