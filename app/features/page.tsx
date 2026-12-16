@@ -370,6 +370,91 @@ export default function FeaturesPage() {
         </div>
 
         {/* ══════════════════════════════════════════════════════════════════
+            INSIGHTS FEATURE — Performance Insights Usage & Unique Viewers
+        ══════════════════════════════════════════════════════════════════ */}
+        <div className={`${CARD} p-6`}>
+          <div className="flex items-start justify-between gap-4 mb-5">
+            <div>
+              <div className="flex items-center gap-2 mb-1">
+                <BrainCircuit size={16} className="text-violet-600 shrink-0" />
+                <h2 className="text-sm font-semibold text-slate-700 uppercase tracking-wide">
+                  Insights Feature Usage
+                </h2>
+              </div>
+              <p className="text-xs text-slate-400">
+                Unique students viewing the Performance Insights page, Home CTA clicks, and targeted weak-topic drills · last 30 days
+              </p>
+            </div>
+            <span className="text-[11px] font-semibold text-violet-800 bg-violet-50 border border-violet-200 px-2.5 py-1 rounded-full shrink-0">
+              Mistake Intelligence
+            </span>
+          </div>
+
+          {loading ? (
+            <Skeleton rows={2} />
+          ) : (data?.impact_metrics?.insights?.unique_viewers ?? 0) === 0 &&
+            (data?.impact_metrics?.insights?.drills_started ?? 0) === 0 &&
+            (data?.impact_metrics?.insights?.cta_clicked ?? 0) === 0 ? (
+            <div className="flex flex-col items-center justify-center py-8 text-slate-400 gap-2">
+              <p className="text-sm font-medium">No Insights activity recorded yet</p>
+              <p className="text-xs text-center max-w-sm leading-relaxed">
+                Students open Insights from the blue &ldquo;View Insights&rdquo; button on Home. Unique viewers, repeat viewers, and weak-topic drills will populate here live.
+              </p>
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+                <div className="bg-violet-50 rounded-xl p-4 border border-violet-100">
+                  <p className="text-xs font-medium text-slate-500">Unique Viewers</p>
+                  <p className="text-2xl font-black text-violet-700 mt-1 tabular-nums">
+                    {(data?.impact_metrics?.insights?.unique_viewers ?? 0).toLocaleString()}
+                  </p>
+                  <p className="text-[11px] text-slate-400 mt-1 font-medium">
+                    {(data?.impact_metrics?.insights?.repeat_viewers ?? 0).toLocaleString()} returned 2+ days ({data?.impact_metrics?.insights?.repeat_rate ?? 0}%)
+                  </p>
+                </div>
+
+                <div className="bg-white rounded-xl p-4 border border-slate-200">
+                  <p className="text-xs font-medium text-slate-500">Page Views</p>
+                  <p className="text-2xl font-black text-slate-900 mt-1 tabular-nums">
+                    {(data?.impact_metrics?.insights?.page_views ?? 0).toLocaleString()}
+                  </p>
+                  <p className="text-[11px] text-slate-400 mt-1 font-medium">
+                    {(data?.impact_metrics?.insights?.views_7d ?? 0).toLocaleString()} in the last 7 days
+                  </p>
+                </div>
+
+                <div className="bg-white rounded-xl p-4 border border-slate-200">
+                  <p className="text-xs font-medium text-slate-500">Weak-Topic Drills</p>
+                  <p className="text-2xl font-black text-slate-900 mt-1 tabular-nums">
+                    {(data?.impact_metrics?.insights?.drills_started ?? 0).toLocaleString()}
+                  </p>
+                  <p className="text-[11px] text-slate-400 mt-1 font-medium">
+                    {(data?.impact_metrics?.insights?.drill_users ?? 0).toLocaleString()} unique students drilled a topic
+                  </p>
+                </div>
+
+                <div className="bg-white rounded-xl p-4 border border-slate-200">
+                  <p className="text-xs font-medium text-slate-500">Home CTA Clicks</p>
+                  <p className="text-2xl font-black text-slate-900 mt-1 tabular-nums">
+                    {(data?.impact_metrics?.insights?.cta_clicked ?? 0).toLocaleString()}
+                  </p>
+                  <p className="text-[11px] text-slate-400 mt-1 font-medium">
+                    {(data?.impact_metrics?.insights?.cta_users ?? 0).toLocaleString()} unique students clicked &ldquo;View Insights&rdquo;
+                  </p>
+                </div>
+              </div>
+
+              <p className="text-[11px] text-slate-400">
+                {(data?.impact_metrics?.insights?.questions_answered ?? 0).toLocaleString()} insights practice questions answered ·{" "}
+                {(data?.impact_metrics?.insights?.filters_used ?? 0).toLocaleString()} filter uses ·{" "}
+                {(data?.impact_metrics?.insights?.refreshes ?? 0).toLocaleString()} refreshes
+              </p>
+            </>
+          )}
+        </div>
+
+        {/* ══════════════════════════════════════════════════════════════════
             SMART REVISION — Forgetting Curve & Spaced Repetition Recall
         ══════════════════════════════════════════════════════════════════ */}
         <div className={`${CARD} p-6`}>

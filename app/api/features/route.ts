@@ -105,6 +105,20 @@ export interface ImpactMetrics {
     repeat_rate: number;
     retention_lift: number;
   };
+  insights: {
+    page_views: number;
+    unique_viewers: number;
+    repeat_viewers: number;
+    repeat_rate: number;
+    views_7d: number;
+    cta_clicked: number;
+    cta_users: number;
+    drills_started: number;
+    drill_users: number;
+    filters_used: number;
+    refreshes: number;
+    questions_answered: number;
+  };
 }
 
 export interface FeaturesData {
@@ -629,6 +643,70 @@ export async function GET(req: NextRequest) {
       ? Math.round((competeMatchesCompleted / competeMatchesStarted) * 100)
       : 0;
 
+    // ── Insights Feature Usage (Performance Insights page + targeted drills) ──
+    const insViewers = new Set<string>();
+    const insViewerDays = new Map<string, Set<string>>();
+    const insCtaUsers = new Set<string>();
+    const insDrillUsers = new Set<string>();
+    let insPageViews = 0;
+    let insViews7d = 0;
+    let insCtaClicked = 0;
+    let insDrillsStarted = 0;
+    let insFiltersUsed = 0;
+    let insRefreshes = 0;
+    let insQuestionsAnswered = 0;
+
+    const sevenDaysAgoMs = Date.now() - 7 * 86_400_000;
+
+    for (const e of allEvents) {
+      const evt = (e.event_name as string) ?? "";
+      const feat = (e.feature as string) ?? "";
+      if (feat !== "insights" && !evt.startsWith("insights_")) continue;
+
+      const sid = (e.student_id as string) ?? "";
+      const ts = (e.ts as string) ?? "";
+
+      if (evt === "insights_page_viewed") {
+        insPageViews++;
+        if (ts && new Date(ts).getTime() >= sevenDaysAgoMs) insViews7d++;
+        if (sid) {
+          insViewers.add(sid);
+          if (ts) {
+            if (!insViewerDays.has(sid)) insViewerDays.set(sid, new Set());
+            insViewerDays.get(sid)!.add(ts.slice(0, 10));
+          }
+        }
+      }
+      if (evt === "insights_cta_clicked") {
+        insCtaClicked++;
+        if (sid) insCtaUsers.add(sid);
+      }
+      if (evt === "insights_drill_started") {
+        insDrillsStarted++;
+        if (sid) insDrillUsers.add(sid);
+      }
+      if (evt === "insights_filter_used") insFiltersUsed++;
+      if (evt === "insights_refreshed") insRefreshes++;
+      if (evt === "insights_question_answered") insQuestionsAnswered++;
+    }
+
+    const insUniqueViewers = insViewers.size;
+    const insRepeatViewers = [...insViewerDays.values()].filter((days) => days.size > 1).length;
+    const insightsImpact = {
+      page_views: insPageViews,
+      unique_viewers: insUniqueViewers,
+      repeat_viewers: insRepeatViewers,
+      repeat_rate: insUniqueViewers > 0 ? Math.round((insRepeatViewers / insUniqueViewers) * 100) : 0,
+      views_7d: insViews7d,
+      cta_clicked: insCtaClicked,
+      cta_users: insCtaUsers.size,
+      drills_started: insDrillsStarted,
+      drill_users: insDrillUsers.size,
+      filters_used: insFiltersUsed,
+      refreshes: insRefreshes,
+      questions_answered: insQuestionsAnswered,
+    };
+
     const impact_metrics: ImpactMetrics = {
       dailyPractice: {
         started_users: dpStartedStudents.size,
@@ -672,6 +750,7 @@ export async function GET(req: NextRequest) {
         repeat_rate: competeRepeatRate,
         retention_lift: retentionLift,
       },
+      insights: insightsImpact,
     };
 
     const buddy_usage = await computeBuddyUsage(sb, {
