@@ -4,6 +4,7 @@ import {
   computeTodaySolvedData,
   FEATURE_META,
   fetchAllAuthUsers,
+  fetchPaginatedSince,
   fetchPlatformActivitySnapshot,
 } from "@/lib/activity";
 import { computeBuddyUsage } from "@/lib/buddyUsage";
@@ -56,10 +57,19 @@ export async function GET() {
       sb.from("user_streaks").select("current_streak, longest_streak"),
       computeBuddyUsage(sb),
       fetchAllAuthUsers(sb),
-      sb
-        .from("pwa_push_subscriptions")
-        .select("user_id, active, is_standalone, created_at")
-        .limit(10000),
+      fetchPaginatedSince<{
+        user_id: string;
+        active: boolean;
+        is_standalone: boolean;
+        created_at: string;
+      }>(
+        sb,
+        "pwa_push_subscriptions",
+        "user_id, active, is_standalone, created_at",
+        "updated_at",
+        undefined,
+        50000
+      ),
     ]);
 
     // ── Per-query error surface ───────────────────────────────────────────────

@@ -84,11 +84,24 @@ export async function GET(req: NextRequest) {
         sixtyDaysIso,
         150000
       ),
-      sb
-        .from("pwa_push_subscriptions")
-        .select("id, user_id, platform, is_standalone, buddy_id, active, last_notified_at, created_at, updated_at")
-        .order("updated_at", { ascending: false })
-        .limit(10000),
+      fetchPaginatedSince<{
+        id: string;
+        user_id: string;
+        platform: string;
+        is_standalone: boolean;
+        buddy_id: string | null;
+        active: boolean;
+        last_notified_at: string | null;
+        created_at: string;
+        updated_at: string;
+      }>(
+        sb,
+        "pwa_push_subscriptions",
+        "id, user_id, platform, is_standalone, buddy_id, active, last_notified_at, created_at, updated_at",
+        "updated_at",
+        undefined,
+        50000
+      ),
       sb
         .from("pwa_notifications_log")
         .select(
@@ -703,10 +716,11 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // Profiles for top PWA users + recent notification recipients
+    // Profiles for top PWA users, active reminder users, + recent notification recipients
     const profileIdsNeeded = Array.from(
       new Set([
-        ...Array.from(pwaUserIds).slice(0, 80),
+        ...Array.from(activeReminderUserSet).slice(0, 100),
+        ...Array.from(pwaUserIds).slice(0, 100),
         ...enrichedNotifs.slice(0, 30).map((n) => n.user_id),
       ])
     );
@@ -741,11 +755,11 @@ export async function GET(req: NextRequest) {
         };
       })
       .sort((a, b) => {
-        const aScore = a.pwaOpens * 10 + a.questionsSolved;
-        const bScore = b.pwaOpens * 10 + b.questionsSolved;
+        const aScore = (a.pushEnabled ? 100000 : 0) + a.pwaOpens * 10 + a.questionsSolved;
+        const bScore = (b.pushEnabled ? 100000 : 0) + b.pwaOpens * 10 + b.questionsSolved;
         return bScore - aScore;
       })
-      .slice(0, 50);
+      .slice(0, 100);
 
     const recentNotifications = enrichedNotifs.slice(0, 30).map((n) => {
       const prof = profileMap.get(n.user_id);

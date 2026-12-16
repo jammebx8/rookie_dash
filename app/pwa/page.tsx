@@ -295,6 +295,7 @@ export default function PwaDashboardPage() {
   const [dispatching, setDispatching] = useState(false);
   const [dispatchResult, setDispatchResult] = useState<DispatchPreview | null>(null);
   const [dispatchError, setDispatchError] = useState<string | null>(null);
+  const [onlyRemindersOn, setOnlyRemindersOn] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -1080,55 +1081,93 @@ export default function PwaDashboardPage() {
             </div>
 
             <div className={`${CARD} p-5`}>
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-white mb-3">
-                PWA Users &amp; Push Subscribers
-              </h3>
-              {data.pwaUsers.length === 0 ? (
-                <p className="text-xs text-slate-500 dark:text-slate-400 py-6 text-center">
-                  No PWA installs or standalone sessions recorded in this window yet.
-                </p>
-              ) : (
-                <div className="overflow-x-auto max-h-[380px] overflow-y-auto">
-                  <table className="w-full text-xs">
-                    <thead>
-                      <tr className="border-b border-[#ecebe8] dark:border-white/10 text-left text-slate-500 dark:text-slate-400">
-                        <th className="py-2 pr-2 font-medium">Student</th>
-                        <th className="py-2 px-2 font-medium">Platform</th>
-                        <th className="py-2 px-2 font-medium">Buddy</th>
-                        <th className="py-2 px-2 text-right font-medium">Opens</th>
-                        <th className="py-2 px-2 text-right font-medium">Solved</th>
-                        <th className="py-2 pl-2 text-right font-medium">Push</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#ecebe8] dark:divide-white/5">
-                      {data.pwaUsers.map((u) => (
-                        <tr key={u.userId}>
-                          <td className="py-2 pr-2">
-                            <Link
-                              href={`/users/${u.userId}`}
-                              className="inline-flex items-center gap-1 font-medium text-slate-800 dark:text-slate-200 hover:underline"
-                            >
-                              {u.name}
-                              <ArrowUpRight size={11} className="text-slate-400" />
-                            </Link>
-                          </td>
-                          <td className="py-2 px-2 capitalize text-slate-500">{u.platform}</td>
-                          <td className="py-2 px-2 text-slate-600 dark:text-slate-300">{u.buddyName}</td>
-                          <td className="py-2 px-2 text-right tabular-nums">{u.pwaOpens}</td>
-                          <td className="py-2 px-2 text-right tabular-nums">{u.questionsSolved}</td>
-                          <td className="py-2 pl-2 text-right">
-                            {u.pushEnabled ? (
-                              <span className="text-emerald-600 dark:text-emerald-400 font-semibold">On</span>
-                            ) : (
-                              <span className="text-slate-400">Off</span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                  PWA Users &amp; Push Subscribers
+                </h3>
+                <div className="flex items-center gap-1 rounded-lg border border-[#ecebe8] dark:border-white/10 p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setOnlyRemindersOn(false)}
+                    className={[
+                      "px-2 py-0.5 rounded-md font-semibold transition-colors",
+                      !onlyRemindersOn
+                        ? "bg-[#e3f1ff] text-[#1d4f86] dark:bg-sky-950 dark:text-sky-200"
+                        : "text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white",
+                    ].join(" ")}
+                  >
+                    All ({data.pwaUsers.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOnlyRemindersOn(true)}
+                    className={[
+                      "px-2 py-0.5 rounded-md font-semibold transition-colors",
+                      onlyRemindersOn
+                        ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                        : "text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white",
+                    ].join(" ")}
+                  >
+                    Reminders On ({data.notifications.reminderUsersOn})
+                  </button>
                 </div>
-              )}
+              </div>
+              {(() => {
+                const visibleUsers = onlyRemindersOn
+                  ? data.pwaUsers.filter((u) => u.pushEnabled)
+                  : data.pwaUsers;
+                if (visibleUsers.length === 0) {
+                  return (
+                    <p className="text-xs text-slate-500 dark:text-slate-400 py-6 text-center">
+                      {onlyRemindersOn
+                        ? "No users have turned on reminder notifications yet."
+                        : "No PWA installs or standalone sessions recorded in this window yet."}
+                    </p>
+                  );
+                }
+                return (
+                  <div className="overflow-x-auto max-h-[380px] overflow-y-auto">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="border-b border-[#ecebe8] dark:border-white/10 text-left text-slate-500 dark:text-slate-400">
+                          <th className="py-2 pr-2 font-medium">Student</th>
+                          <th className="py-2 px-2 font-medium">Platform</th>
+                          <th className="py-2 px-2 font-medium">Buddy</th>
+                          <th className="py-2 px-2 text-right font-medium">Opens</th>
+                          <th className="py-2 px-2 text-right font-medium">Solved</th>
+                          <th className="py-2 pl-2 text-right font-medium">Push</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#ecebe8] dark:divide-white/5">
+                        {visibleUsers.map((u) => (
+                          <tr key={u.userId}>
+                            <td className="py-2 pr-2">
+                              <Link
+                                href={`/users/${u.userId}`}
+                                className="inline-flex items-center gap-1 font-medium text-slate-800 dark:text-slate-200 hover:underline"
+                              >
+                                {u.name}
+                                <ArrowUpRight size={11} className="text-slate-400" />
+                              </Link>
+                            </td>
+                            <td className="py-2 px-2 capitalize text-slate-500">{u.platform}</td>
+                            <td className="py-2 px-2 text-slate-600 dark:text-slate-300">{u.buddyName}</td>
+                            <td className="py-2 px-2 text-right tabular-nums">{u.pwaOpens}</td>
+                            <td className="py-2 px-2 text-right tabular-nums">{u.questionsSolved}</td>
+                            <td className="py-2 pl-2 text-right">
+                              {u.pushEnabled ? (
+                                <span className="text-emerald-600 dark:text-emerald-400 font-semibold">On</span>
+                              ) : (
+                                <span className="text-slate-400">Off</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                );
+              })()}
             </div>
           </section>
         </>
