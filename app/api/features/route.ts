@@ -15,7 +15,7 @@
  */
 import { NextRequest } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase";
-import { fetchPaginatedSince, fetchUnifiedActiveEvents } from "@/lib/activity";
+import { fetchPaginatedSince, fetchUnifiedActiveEvents, isActiveFeatureEvent } from "@/lib/activity";
 import { computeBuddyUsage, type BuddyUsageSummary } from "@/lib/buddyUsage";
 
 export const dynamic = "force-dynamic";
@@ -79,16 +79,18 @@ export interface ImpactMetrics {
     repeat_daily_practice_users: number;
     daily_practice_repeat_rate: number;
   };
-  revision: {
-    started_users: number;
-    completed_users: number;
-    completion_rate: number;
+  weakTopicSolving: {
     questions_answered: number;
     unique_users: number;
     repeat_users: number;
     repeat_rate: number;
     accuracy_rate: number;
-    by_source: { source: string; count: number }[];
+    genuine_attempts: number;
+    guessed_attempts: number;
+    avg_time_sec: number;
+    drills_started: number;
+    drill_users: number;
+    top_topics: { topic: string; chapter: string; count: number; accuracy_pct: number | null }[];
   };
   compete: {
     clicked_count: number;
@@ -315,15 +317,18 @@ export async function GET(req: NextRequest) {
     feature_counts.sort((a, b) => b.event_count - a.event_count);
 
     // ── 2. Repeat Feature Usage Analysis ──────────────────────────────────────
-    // For each feature, compute how many users used it on 2+ distinct calendar days
+    // For each feature, compute how many users engaged with it on 2+ distinct calendar days
     const featUserDays = new Map<string, Map<string, Set<string>>>(); // feature -> student_id -> Set of days
     const featEventCounts = new Map<string, number>();
 
     for (const e of allEvents) {
       const feat = (e.feature as string | null);
+      const evt  = (e.event_name as string | null);
+      const dur  = (e.duration_ms as number | null);
       const sid  = (e.student_id as string | null);
       const ts   = (e.ts as string | null);
-      if (!feat || !sid || !ts) continue;
+      if (!feat || feat === "revision" || !sid || !ts) continue;
+      if (!isActiveFeatureEvent(evt, dur)) continue;
 
       const day = ts.slice(0, 10);
       if (!featUserDays.has(feat)) featUserDays.set(feat, new Map());
@@ -427,10 +432,10 @@ export async function GET(req: NextRequest) {
       if (!sid || !sess) continue;
       const key = `${sid}::${sess}`;
 
-      if (evt === "question_answered" || evt === "compete_question_answered") {
+      if (evt === "question_answered" || evt === "compete_question_answered" || evt === "insights_question_answered") {
         if (!sessionMap.has(key)) sessionMap.set(key, { answered: 0, correct: 0, student: sid });
         sessionMap.get(key)!.answered++;
-        if ((evt === "compete_question_answered" || feat === "compete" || feat === "similar") && meta.correct === true) {
+        if ((evt === "compete_question_answered" || evt === "insights_question_answered" || feat === "compete" || feat === "similar") && meta.correct === true) {
           sessionMap.get(key)!.correct++;
         }
       }
@@ -484,7 +489,7 @@ export async function GET(req: NextRequest) {
     const chapMap = new Map<string, { chapter: string; subject: string; opens: number }>();
     for (const e of allEvents) {
       const evt = e.event_name as string;
-      if (evt !== "question_opened" && evt !== "question_answered") continue;
+      if (evt !== "question_answered" && evt !== "compete_question_answered" && evt !== "insights_question_answered") continue;
       if (!e.chapter) continue;
       const ch  = e.chapter as string;
       const sub = (e.subject as string | null) ?? "";
@@ -530,50 +535,93 @@ export async function GET(req: NextRequest) {
 
     const dpRepeat = repeat_feature_usage.find(r => r.feature === "daily_practice");
 
-    // ── Smart Revision (Forgetting Curve & Spaced Repetition) ────────────────
-    const revStartedUsers = new Set<string>();
-    const revCompletedUsers = new Set<string>();
-    const revUserDays = new Map<string, Set<string>>();
-    const revBySource = new Map<string, number>();
-    let revQuestionsAnswered = 0;
-    let revCorrectKnown = 0;
-    let revCorrectTrue = 0;
+    // ── Weak Topic Question Solving (Insights Targeted Practice) ──────────────
+    const wtUserDays = new Map<string, Set<string>>();
+    const wtDrillUsers = new Set<string>();
+    const wtTopicAgg = new Map<string, { topic: string; chapter: string; count: number; known: number; correct: number }>();
+    let wtQuestionsAnswered = 0;
+    let wtDrillsStarted = 0;
+    let wtCorrectKnown = 0;
+    let wtCorrectTrue = 0;
+    let wtGenuineAttempts = 0;
+    let wtGuessedAttempts = 0;
+    let wtDurationSumMs = 0;
+    let wtDurationCount = 0;
 
     for (const e of allEvents) {
       const evt = (e.event_name as string) ?? "";
       const feat = (e.feature as string) ?? "";
-      if (feat !== "revision" && !evt.startsWith("revision_")) continue;
       const sid = (e.student_id as string) ?? "";
       const ts = (e.ts as string) ?? "";
       const meta = (e.metadata as Record<string, unknown> | null) ?? {};
 
-      if (sid && ts) {
-        if (!revUserDays.has(sid)) revUserDays.set(sid, new Set());
-        revUserDays.get(sid)!.add(ts.slice(0, 10));
+      if (evt === "insights_drill_started") {
+        wtDrillsStarted++;
+        if (sid) wtDrillUsers.add(sid);
       }
-      if (evt === "revision_started" && sid) revStartedUsers.add(sid);
-      if (evt === "revision_completed" && sid) revCompletedUsers.add(sid);
-      if (evt === "revision_question_answered") {
-        revQuestionsAnswered++;
-        if (typeof meta.correct === "boolean") {
-          revCorrectKnown++;
-          if (meta.correct) revCorrectTrue++;
-        }
-        const src = typeof meta.source_feature === "string" ? meta.source_feature : "forgetting_curve";
-        revBySource.set(src, (revBySource.get(src) ?? 0) + 1);
+
+      const isWeakTopicAnswer =
+        evt === "insights_question_answered" ||
+        (feat === "insights" && evt === "question_answered");
+
+      if (!isWeakTopicAnswer) continue;
+
+      wtQuestionsAnswered++;
+      if (sid && ts) {
+        if (!wtUserDays.has(sid)) wtUserDays.set(sid, new Set());
+        wtUserDays.get(sid)!.add(ts.slice(0, 10));
+      }
+
+      if (typeof meta.correct === "boolean") {
+        wtCorrectKnown++;
+        if (meta.correct) wtCorrectTrue++;
+      }
+
+      const durMs = typeof e.duration_ms === "number" && e.duration_ms > 0 ? e.duration_ms : null;
+      if (durMs !== null) {
+        wtDurationSumMs += durMs;
+        wtDurationCount++;
+      }
+      const isGuessed =
+        typeof meta.is_guessed === "boolean"
+          ? meta.is_guessed
+          : durMs !== null
+          ? durMs < 6000
+          : false;
+      if (isGuessed) wtGuessedAttempts++;
+      else wtGenuineAttempts++;
+
+      const topicLabel =
+        typeof meta.topic === "string" && meta.topic.trim()
+          ? meta.topic.trim()
+          : ((e.chapter as string | null)?.trim() || "Targeted Weak Topic");
+      const chapLabel = (e.chapter as string | null)?.trim() || "General";
+      const tKey = `${chapLabel}::${topicLabel}`;
+      if (!wtTopicAgg.has(tKey)) {
+        wtTopicAgg.set(tKey, { topic: topicLabel, chapter: chapLabel, count: 0, known: 0, correct: 0 });
+      }
+      const bucket = wtTopicAgg.get(tKey)!;
+      bucket.count++;
+      if (typeof meta.correct === "boolean") {
+        bucket.known++;
+        if (meta.correct) bucket.correct++;
       }
     }
 
-    const revUniqueUsers = revUserDays.size;
-    const revRepeatUsers = [...revUserDays.values()].filter((days) => days.size > 1).length;
-    const revRepeatRate = revUniqueUsers > 0 ? Math.round((revRepeatUsers / revUniqueUsers) * 100) : 0;
-    const revCompletionRate =
-      revStartedUsers.size > 0 ? Math.round((revCompletedUsers.size / revStartedUsers.size) * 100) : 0;
-    const revAccuracyRate =
-      revCorrectKnown > 0 ? Math.round((revCorrectTrue / revCorrectKnown) * 100) : 0;
-    const revBySourceArr = [...revBySource.entries()]
-      .map(([source, count]) => ({ source, count }))
-      .sort((a, b) => b.count - a.count);
+    const wtUniqueUsers = wtUserDays.size;
+    const wtRepeatUsers = [...wtUserDays.values()].filter((days) => days.size > 1).length;
+    const wtRepeatRate = wtUniqueUsers > 0 ? Math.round((wtRepeatUsers / wtUniqueUsers) * 100) : 0;
+    const wtAccuracyRate = wtCorrectKnown > 0 ? Math.round((wtCorrectTrue / wtCorrectKnown) * 100) : 0;
+    const wtAvgTimeSec = wtDurationCount > 0 ? Math.round(wtDurationSumMs / wtDurationCount / 1000) : 0;
+    const wtTopTopics = [...wtTopicAgg.values()]
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 6)
+      .map((t) => ({
+        topic: t.topic,
+        chapter: t.chapter,
+        count: t.count,
+        accuracy_pct: t.known > 0 ? Math.round((t.correct / t.known) * 100) : null,
+      }));
 
     // ── Compete 1v1 Battle System Metrics ──────────────────────────────────────
     const competeClickUsers = new Set<string>();
@@ -724,16 +772,18 @@ export async function GET(req: NextRequest) {
         repeat_daily_practice_users: dpRepeat?.repeatStudents ?? 0,
         daily_practice_repeat_rate: dpRepeat?.repeatRate ?? 0,
       },
-      revision: {
-        started_users: revStartedUsers.size,
-        completed_users: revCompletedUsers.size,
-        completion_rate: revCompletionRate,
-        questions_answered: revQuestionsAnswered,
-        unique_users: revUniqueUsers,
-        repeat_users: revRepeatUsers,
-        repeat_rate: revRepeatRate,
-        accuracy_rate: revAccuracyRate,
-        by_source: revBySourceArr,
+      weakTopicSolving: {
+        questions_answered: wtQuestionsAnswered,
+        unique_users: wtUniqueUsers,
+        repeat_users: wtRepeatUsers,
+        repeat_rate: wtRepeatRate,
+        accuracy_rate: wtAccuracyRate,
+        genuine_attempts: wtGenuineAttempts,
+        guessed_attempts: wtGuessedAttempts,
+        avg_time_sec: wtAvgTimeSec,
+        drills_started: wtDrillsStarted,
+        drill_users: wtDrillUsers.size,
+        top_topics: wtTopTopics,
       },
       compete: {
         clicked_count: competeClickCount,

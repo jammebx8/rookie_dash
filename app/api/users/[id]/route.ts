@@ -181,18 +181,18 @@ export async function GET(
     ).sort();
     const tierInfo = resolveDashUserTier(isPaid, appMeta, solvedAttemptDaysIST);
 
-    const revisionSolved = solved.filter((ev) => ev.feature === "revision");
-    const revKnown = revisionSolved.filter((ev) => ev.isCorrect !== null);
-    const revCorrect = revKnown.filter((ev) => ev.isCorrect).length;
-    const revLastAt = revisionSolved
+    const weakTopicSolved = solved.filter((ev) => ev.feature === "insights");
+    const wtKnown = weakTopicSolved.filter((ev) => ev.isCorrect !== null);
+    const wtCorrect = wtKnown.filter((ev) => ev.isCorrect).length;
+    const wtLastAt = weakTopicSolved
       .map((ev) => ev.ts ?? "")
       .filter(Boolean)
       .sort((a, b) => b.localeCompare(a))[0] ?? null;
-    const revisionSummary = {
-      questionsAnswered: revisionSolved.length,
-      correctCount: revCorrect,
-      accuracyRate: revKnown.length > 0 ? Math.round((revCorrect / revKnown.length) * 100) : null,
-      lastRevisedAt: revLastAt,
+    const weakTopicSummary = {
+      questionsAnswered: weakTopicSolved.length,
+      correctCount: wtCorrect,
+      accuracyRate: wtKnown.length > 0 ? Math.round((wtCorrect / wtKnown.length) * 100) : null,
+      lastSolvedAt: wtLastAt,
     };
 
     // Individual student feature usage percentage breakdown across all 7 features
@@ -288,7 +288,7 @@ export async function GET(
         accessUntil: activePass?.access_until ?? null,
       },
       tierInfo,
-      revisionSummary,
+      weakTopicSummary,
       salePricing: {
         basePrice: BASE_PRICE,
         effectivePrice,

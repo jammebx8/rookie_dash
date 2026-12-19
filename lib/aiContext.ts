@@ -5,27 +5,37 @@ import {
   fetchAllAuthUsers,
   fetchPaginatedSince,
   fetchPlatformActivitySnapshot,
+  isActiveFeatureEvent,
   type FeatureKey,
 } from "@/lib/activity";
 
 export const PLATFORM_AND_SCHEMA_CONTEXT = `
-# ROOKIE.AI PLATFORM & SCHEMA
-- **Product**: JEE Main/Adv, NEET, MHT CET, BITSAT prep web app (Class 11/12/Dropper, India, mobile-first, late-night IST, Hinglish AI solutions, 10k+ PYQs 2013-2026).
-- **Monetization & Tiers**:
-  - Tiers: \`paid\` (active Rookie Pass), \`trial\` (5 active IST days started upon 1st attempted question, unlocks all features), \`free\` (after 5 active days end: Question Viewer w/ unlimited AI solutions, Daily Practice, Adaptive Practice, Compete, Bookmarks remain unlocked; Similar Questions, Custom Tests, Mock Tests, JEE Advanced, and Smart Revision lock behind Rookie Pass).
-  - Paid (\`rookie_pass_yearly\`): ₹299/yr via Razorpay. Targeted discounts in \`user_custom_sales\` & \`auth.users.app_metadata.custom_sale\`; manual grants via \`/grant-pass\` -> \`entitlements\`.
+# ROOKIE.AI PLATFORM & SCHEMA (CURRENT VERSION)
+- **Product**: JEE Main/Adv, NEET, MHT CET, BITSAT prep web app (Class 11/12/Dropper, India, mobile-first, late-night IST, Hinglish AI solutions w/ 6 AI buddies, 10k+ PYQs 2013-2026).
+- **Monetization, Trial & Tier Allowances**:
+  - Tiers:
+    - \`paid\`: Active row in \`entitlements\` (\`access_until > now\`). Full unlimited access to all features + JEE Advanced.
+    - \`trial\`: **5 active IST calendar days** (\`MAX_TRIAL_ACTIVE_DAYS=5\`, tracked in \`user_trial_state\` / \`auth.users.app_metadata.rookie_tier\`). A trial day ONLY counts when the student actually attempts >=1 question on that IST calendar day (passive browsing does not consume trial days). Full access while trial days remain.
+    - \`free\` (post-trial after 5 active days finish, or downgraded):
+      - **Unlocked in Free**: Question Viewer (JEE Main only, **unlimited** AI step-by-step solutions across all 6 AI buddies — hard daily cap is off), Daily Practice (\`/QuestionViewer?mode=daily\`), Adaptive Practice (\`/practice\`), Bookmarks (\`/bookmark\`, stored locally in browser \`localStorage\`).
+      - **Locked in Free (requires Rookie Pass)**: Compete 1v1 (\`/compete\`), Your Weakness & Weak Topic Question Solving (\`/insights\`, \`/insights/practice\`), Similar Questions (\`QuestionViewer\` bottom strip), Custom Tests (\`/api/tests/create\`), Mock Tests / PYQ Shifts (\`/api/tests/create-pyq\` — 0 free tests), and JEE Advanced PYQs (\`/explore\`, \`/chapterpage\`).
+  - Pricing (\`rookie_pass_yearly\`): **₹299/yr** via Razorpay (\`/api/pricing\`, \`lib/sale.ts\`, \`rookie_backend/payment.py\`). Supports promo/sale discounts via \`user_custom_sales\` & \`auth.users.app_metadata.custom_sale\`; manual grants via \`/grant-pass\` -> \`entitlements\`.
+  - Phone Gate (\`GlobalPhoneGate\`): After a student solves **> 3 questions** without a valid 10-digit phone in \`public.users.phone\`, an undismissable mandatory phone number modal blocks app usage until submitted.
   - Checkout funnel: Razorpay open inserts \`orders(status='created')\`; webhook \`grant_access()\` marks \`status='paid'\`, sets \`paid_at\`, upserts \`entitlements.access_until\`. >1 unpaid \`orders\` row = multi-checkout abandoner.
 - **8 Features**:
   1. \`daily_practice\`: 5-Q daily set (\`daily_practice_started\`, \`daily_practice_completed\`, \`question_answered\`).
-  2. \`question_viewer\`: PYQs by chapter (\`user_activity\`, \`user_recent_session\`, \`attempts\`, \`analytics_events\`: \`question_opened\`, \`question_answered\`, \`solution_viewed\`, \`solution_read\` with \`duration_ms\`).
+  2. \`question_viewer\`: PYQs by chapter (\`user_activity\`, \`user_recent_session\`, \`attempts\`, \`analytics_events\`: \`question_answered\`, \`solution_viewed\`, \`solution_read\` with \`duration_ms >= 3000\`). Note: \`question_opened\` alone is passive and does NOT count as active engagement.
   3. \`similar\`: pgvector cosine similar Qs (\`match_jee_mains\`, \`analytics_events.feature='similar'\`).
   4. \`practice\`: Adaptive feed (\`student_ability_vector\` 384-dim, \`survey_responses\`, writes \`attempts\`, \`user_xp\`, \`users.rookieCoinsEarned\`, \`analytics_events.feature='practice'|'recommendation'\`).
-  5. \`custom_test\`: Timed tests (\`test_attempts\` with \`!config.isPyq\`, \`test_answers\`; \`test_created|started|completed|abandoned\`).
-  6. \`mock_test\`: Full PYQ shifts (\`test_attempts\` with \`config.isPyq===true\`, \`test_answers\`).
-  7. \`compete\`: 1v1 live battle (\`compete_button_clicked|matchmaking_started|match_made|match_started|match_completed|question_answered|rematch_clicked\`).
-  8. \`revision\`: Forgetting-curve & spaced-repetition recall queue (\`revision_started\`, \`revision_question_answered\`, \`revision_completed\`).
-- **Tables**: \`auth.users\` (no row in \`public.users\` = dropped before onboarding; \`app_metadata.rookie_tier\` tracks \`trial\`/\`free\` & active_days), \`public.users\` (\`id,name,email,phone,cl,exam,rookieCoinsEarned,created_at\`), \`plans\`, \`orders\` (\`amount\` in paise,\`status,paid_at\`), \`entitlements\` (\`access_until\`), \`user_custom_sales\`, \`analytics_events\` (\`student_id,session_id,event_name,ts,question_id,test_id,feature,subject,chapter,duration_ms,metadata\`; passive=\`website_visit|page_view|session_started|session_ended\`), \`attempts\` (\`student_id,question_id,correct,time_taken_sec,created_at\`), \`user_activity\`, \`user_recent_session\`, \`test_attempts\`, \`test_answers\`, \`user_streaks\`, \`user_xp\`, \`survey_responses\`, \`bookmark_wrong_attempts\`, \`jee_mains\`, \`jee_adv\`, \`student_ability_vector\`, \`testimonials\`.
-- **Rules**: DAU/WAU/MAU = union of active events across all 8 features; <24h signups excluded from dropoff metrics; Trial Active Day counts only when a user attempts >= 1 question on that IST calendar day.
+  5. \`custom_test\`: Timed custom tests (\`test_attempts\` with \`!config.isPyq\`, \`test_answers\`; \`test_created|started|completed|abandoned\`).
+  6. \`mock_test\`: Full PYQ shift mock tests (\`test_attempts\` with \`config.isPyq===true\`, \`test_answers\`).
+  7. \`compete\`: 1v1 live battle (\`compete_button_clicked|matchmaking_started|match_made|match_started|match_completed|question_answered|rematch_clicked\`). Locked for \`free\` post-trial.
+  8. \`insights\`: **Weak Topic Question Solving** (\`/insights\` & \`/insights/practice\`, replacing deprecated Smart Revision / Forgetting Curve). Uses pgvector \`syllabus_topic_embeddings\` (384-dim cosine similarity) to map mistakes to exact JEE syllabus topics and serve targeted weak-topic drills (\`insights_drill_started\`, \`insights_question_answered\`). Locked for \`free\` post-trial.
+- **Tables**: \`auth.users\` (missing row in \`public.users\` = dropped before onboarding; \`app_metadata.rookie_tier\` & \`topic_mastery_snapshot\`), \`public.users\` (\`id,name,email,phone,cl,exam,rookieCoinsEarned,created_at\`), \`plans\`, \`orders\` (\`amount\` in paise,\`status,paid_at\`), \`entitlements\` (\`access_until\`), \`user_trial_state\`, \`user_custom_sales\`, \`analytics_events\` (\`student_id,session_id,event_name,ts,question_id,test_id,feature,subject,chapter,duration_ms,metadata\`), \`attempts\`, \`user_activity\`, \`user_recent_session\`, \`test_attempts\`, \`test_answers\`, \`user_streaks\`, \`user_xp\`, \`pwa_push_subscriptions\`, \`survey_responses\`, \`bookmark_wrong_attempts\`, \`syllabus_topic_embeddings\` (\`id,subject,chapter,topic_name,description,embedding\`), \`jee_mains\`, \`jee_adv\`, \`student_ability_vector\`, \`testimonials\`.
+- **Metric Rules**:
+  - **Engaged-Only Active Users**: DAU/WAU/MAU count ONLY genuine engagement (question answers, \`solution_read >= 3s\`, hints, test starts/submissions, compete matches, insights drills) — passive loads (\`website_visit\`, \`page_view\`, \`page_leave\`, \`session_started\`, \`question_opened\`, \`similar_shown\`, \`recommendation_shown\`, \`insights_page_viewed\`) are excluded.
+  - **Non-Solving Visitors**: Visitors with \`website_visit\`/\`page_view\`/\`session_started\` who solved 0 questions are tracked via \`page_leave\` + \`analytics_events\` path trails to capture pages visited, exit page, and inferred leave reason.
+  - **Dropoffs**: <24h signups excluded from dropoff metrics; Trial Active Day increments only on >= 1 submitted question on that IST calendar day.
 `.trim();
 
 export interface PlatformIntelligenceSnapshot {
@@ -68,6 +78,13 @@ export interface PlatformIntelligenceSnapshot {
       mobileUsers30d: number;
       desktopUsers30d: number;
       peakStudyHoursIST: { hourIST: number; label: string; events: number }[];
+      nonSolvingVisitors7d: {
+        uniqueVisitors: number;
+        nonSolversCount: number;
+        nonSolverPct: number;
+        topExitPages: { page: string; count: number }[];
+        topLeaveReasons: { reason: string; count: number }[];
+      };
     };
     activityTodayAnd30d: {
       questionsSolvedToday: number;
@@ -191,6 +208,12 @@ export interface PlatformIntelligenceSnapshot {
         totalUses: number;
         uniqueUsers: number;
         repeatRatePct: number;
+      };
+      weakTopicSolving: {
+        drillsStarted: number;
+        questionsAnswered: number;
+        uniqueUsers: number;
+        accuracyPct: number | null;
       };
     };
     monetizationAndFriction: {
@@ -498,9 +521,15 @@ export async function getPlatformIntelligenceSnapshot(
   const visToday = new Set<string>();
   const vis7d = new Set<string>();
   const vis30d = new Set<string>();
+  const solverIds7d = new Set<string>();
+  const solverSessions7d = new Set<string>();
   const mobileSessions = new Set<string>();
   const desktopSessions = new Set<string>();
   const istHourCounts = new Array<number>(24).fill(0);
+
+  for (const ev of allSnapshot.solvedEvents) {
+    if (ev.ts && ev.ts.slice(0, 10) >= sevenDaysStr && ev.userId) solverIds7d.add(ev.userId);
+  }
 
   for (const row of analytics30d) {
     const ts = row.ts || "";
@@ -511,6 +540,21 @@ export async function getPlatformIntelligenceSnapshot(
 
     if (dev === "mobile") mobileSessions.add(id);
     else desktopSessions.add(id);
+
+    if (day >= sevenDaysStr) {
+      if (
+        row.event_name === "question_answered" ||
+        row.event_name === "question_correct" ||
+        row.event_name === "question_incorrect" ||
+        row.event_name === "compete_question_answered" ||
+        row.event_name === "insights_question_answered" ||
+        row.event_name === "similar_attempted" ||
+        row.event_name === "recommendation_attempted"
+      ) {
+        if (row.student_id) solverIds7d.add(row.student_id);
+        if (row.session_id) solverSessions7d.add(row.session_id);
+      }
+    }
 
     const isVisit =
       row.event_name === "session_started" ||
@@ -551,6 +595,61 @@ export async function getPlatformIntelligenceSnapshot(
     }))
     .sort((a, b) => b.events - a.events)
     .slice(0, 6);
+
+  // Non-solving visitors (7d)
+  const nonSolver7dMap = new Map<string, { lastPage: string; explicitExit: string | null; events: Set<string>; pages: Set<string>; interacted: boolean }>();
+  for (const row of analytics30d) {
+    const day = (row.ts || "").slice(0, 10);
+    if (day < sevenDaysStr) continue;
+    const key = row.student_id || row.session_id;
+    if (!key) continue;
+    if (row.student_id && solverIds7d.has(row.student_id)) continue;
+    if (row.session_id && solverSessions7d.has(row.session_id)) continue;
+    const meta = (row.metadata as Record<string, unknown> | null) ?? {};
+    const pg =
+      (typeof meta.page_group === "string" && meta.page_group) ||
+      (typeof meta.path === "string" && meta.path.split("?")[0]) ||
+      row.feature ||
+      "/";
+    if (!nonSolver7dMap.has(key)) {
+      nonSolver7dMap.set(key, { lastPage: pg, explicitExit: null, events: new Set(), pages: new Set(), interacted: false });
+    }
+    const cur = nonSolver7dMap.get(key)!;
+    cur.events.add(row.event_name);
+    cur.pages.add(pg);
+    if (row.event_name === "page_leave") {
+      if (meta.interacted === true) cur.interacted = true;
+      if (meta.is_tab_exit === true) cur.explicitExit = pg;
+      cur.lastPage = pg;
+    } else if (row.event_name === "website_visit" || row.event_name === "page_view" || row.event_name === "session_started") {
+      cur.lastPage = pg;
+    } else {
+      cur.interacted = true;
+    }
+  }
+  const ns7dList = [...nonSolver7dMap.values()].filter(
+    (v) => v.events.has("website_visit") || v.events.has("page_view") || v.events.has("session_started")
+  );
+  const ns7dExitCounts = new Map<string, number>();
+  const ns7dReasonCounts = new Map<string, number>();
+  for (const v of ns7dList) {
+    const exit = v.explicitExit || v.lastPage || "/";
+    ns7dExitCounts.set(exit, (ns7dExitCounts.get(exit) ?? 0) + 1);
+    let reason = "Silent Browse & Left";
+    if (v.events.has("checkout_opened")) reason = "Opened Checkout & Abandoned";
+    else if (v.events.has("rookie_pass_modal_viewed") || v.events.has("hard_limit_blocked")) reason = "Hit Paywall / Gate";
+    else if (v.events.has("question_opened") || v.events.has("daily_practice_started")) reason = "Opened Question Without Solving";
+    else if (v.events.has("test_created") || v.events.has("test_started")) reason = "Visited/Started Test Without Solving";
+    else if (!v.interacted && v.pages.size <= 1) reason = "Instant Single-Page Bounce";
+    ns7dReasonCounts.set(reason, (ns7dReasonCounts.get(reason) ?? 0) + 1);
+  }
+  const nonSolvingVisitors7d = {
+    uniqueVisitors: vis7d.size,
+    nonSolversCount: ns7dList.length,
+    nonSolverPct: vis7d.size > 0 ? Math.min(100, Math.round((ns7dList.length / vis7d.size) * 100)) : 0,
+    topExitPages: [...ns7dExitCounts.entries()].map(([page, count]) => ({ page, count })).sort((a, b) => b.count - a.count).slice(0, 5),
+    topLeaveReasons: [...ns7dReasonCounts.entries()].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count).slice(0, 5),
+  };
 
   // ── Solved Questions Breakdown (Today & 30d) ───────────────────────────────
   const summarizeSolved = (events: typeof allSnapshot.solvedEvents) => {
@@ -780,6 +879,7 @@ export async function getPlatformIntelligenceSnapshot(
   const dpStarted = new Set<string>();
   const dpCompleted = new Set<string>();
   let dpAnswers = 0;
+  let insightsDrillsStarted = 0;
   const hintUserDays = new Map<string, Set<string>>();
   let hintUses = 0;
   const competeClickUsers = new Set<string>();
@@ -798,13 +898,15 @@ export async function getPlatformIntelligenceSnapshot(
     const ts = e.ts ?? "";
     const meta = e.metadata ?? {};
 
-    if (feat && sid && ts) {
+    if (feat && feat !== "revision" && sid && ts && isActiveFeatureEvent(evt, e.duration_ms)) {
       if (!featUserDays.has(feat)) featUserDays.set(feat, new Map());
       const um = featUserDays.get(feat)!;
       if (!um.has(sid)) um.set(sid, new Set());
       um.get(sid)!.add(ts.slice(0, 10));
       featEventCounts.set(feat, (featEventCounts.get(feat) ?? 0) + 1);
     }
+
+    if (evt === "insights_drill_started") insightsDrillsStarted++;
 
     if (evt === "solution_read" && typeof e.duration_ms === "number") {
       const f = feat || "unknown";
@@ -819,7 +921,7 @@ export async function getPlatformIntelligenceSnapshot(
     if (sid && sess) {
       if (!firstSession.has(sid)) firstSession.set(sid, sess);
       const sk = `${sid}::${sess}`;
-      if (evt === "question_answered" || evt === "compete_question_answered") {
+      if (evt === "question_answered" || evt === "compete_question_answered" || evt === "insights_question_answered") {
         if (!sessionAct.has(sk)) sessionAct.set(sk, { answered: 0, correct: 0, sid });
         sessionAct.get(sk)!.answered++;
         if (meta.correct === true) sessionAct.get(sk)!.correct++;
@@ -1084,6 +1186,7 @@ export async function getPlatformIntelligenceSnapshot(
         mobileUsers30d: mobileSessions.size,
         desktopUsers30d: desktopSessions.size,
         peakStudyHoursIST,
+        nonSolvingVisitors7d,
       },
       activityTodayAnd30d: {
         questionsSolvedToday: todayStats.total,
@@ -1177,6 +1280,15 @@ export async function getPlatformIntelligenceSnapshot(
           uniqueUsers: hintUserDays.size,
           repeatRatePct: hintUserDays.size > 0 ? Math.round((hintRepeat / hintUserDays.size) * 100) : 0,
         },
+        weakTopicSolving: (() => {
+          const ins = thirtyDayStats.breakdown.find((b) => b.feature === "insights");
+          return {
+            drillsStarted: insightsDrillsStarted,
+            questionsAnswered: ins?.count ?? 0,
+            uniqueUsers: ins?.uniqueUsers ?? 0,
+            accuracyPct: ins?.accuracyPct ?? null,
+          };
+        })(),
       },
       monetizationAndFriction: {
         totalRevenueINR,
@@ -1309,6 +1421,7 @@ export function formatSnapshotForPrompt(
               .slice(0, 4)
               .map((h) => `${h.label}:${h.events}`)
               .join(","),
+            nonSolvers7d: s.engagement.nonSolvingVisitors7d,
           }
         : {}),
     },
@@ -1380,6 +1493,7 @@ export function formatSnapshotForPrompt(
         ? {
             solutionRead: s.featureFunnels30d.solutionRead,
             equationHints: s.featureFunnels30d.equationHints,
+            weakTopicSolving: s.featureFunnels30d.weakTopicSolving,
           }
         : {}),
     },

@@ -48,12 +48,12 @@ const FEATURES: {
     badge: "bg-sky-50 text-sky-700 border-sky-100",
   },
   {
-    key:   "revision",
-    label: "Revision (Forgetting Curve)",
-    desc:  "24h & 72h spaced-repetition recall queue with vector-matched similar questions",
-    bar:   "bg-amber-600",
-    dot:   "bg-amber-600",
-    badge: "bg-amber-50 text-amber-800 border-amber-200",
+    key:   "insights",
+    label: "Weak Topic Solving (Insights)",
+    desc:  "Targeted PYQs matched via syllabus topic embeddings on /insights/practice",
+    bar:   "bg-fuchsia-500",
+    dot:   "bg-fuchsia-500",
+    badge: "bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200",
   },
   {
     key:   "practice",
@@ -181,12 +181,23 @@ export default function FeaturesPage() {
 
   // ── Compute answered counts per feature ────────────────────────────────────
   const answeredByFeature = FEATURES.map(f => {
-    const row = f.key === "compete"
-      ? (data?.feature_counts.find(fc => fc.feature === "compete" && fc.event_name === "compete_question_answered")
-        ?? data?.feature_counts.find(fc => fc.feature === "compete" && fc.event_name === "question_answered"))
-      : data?.feature_counts.find(
-          fc => fc.feature === f.key && fc.event_name === "question_answered",
-        );
+    if (f.key === "compete") {
+      const row =
+        data?.feature_counts.find(fc => fc.feature === "compete" && fc.event_name === "compete_question_answered")
+        ?? data?.feature_counts.find(fc => fc.feature === "compete" && fc.event_name === "question_answered");
+      return { ...f, count: row?.event_count ?? 0, students: row?.unique_students ?? 0 };
+    }
+    if (f.key === "insights") {
+      const insRow =
+        data?.feature_counts.find(fc => fc.feature === "insights" && fc.event_name === "insights_question_answered")
+        ?? data?.feature_counts.find(fc => fc.feature === "insights" && fc.event_name === "question_answered");
+      const wtCount = data?.impact_metrics?.weakTopicSolving?.questions_answered ?? insRow?.event_count ?? 0;
+      const wtStudents = data?.impact_metrics?.weakTopicSolving?.unique_users ?? insRow?.unique_students ?? 0;
+      return { ...f, count: wtCount, students: wtStudents };
+    }
+    const row = data?.feature_counts.find(
+      fc => fc.feature === f.key && fc.event_name === "question_answered",
+    );
     return { ...f, count: row?.event_count ?? 0, students: row?.unique_students ?? 0 };
   });
 
@@ -455,102 +466,102 @@ export default function FeaturesPage() {
         </div>
 
         {/* ══════════════════════════════════════════════════════════════════
-            SMART REVISION — Forgetting Curve & Spaced Repetition Recall
+            WEAK TOPIC QUESTION SOLVING — Targeted Topic-Embedding Practice
         ══════════════════════════════════════════════════════════════════ */}
         <div className={`${CARD} p-6`}>
           <div className="flex items-center justify-between mb-5">
             <div>
               <div className="flex items-center gap-2 mb-1">
-                <BrainCircuit size={16} className="text-amber-600 shrink-0" />
+                <Target size={16} className="text-fuchsia-600 shrink-0" />
                 <h2 className="text-sm font-semibold text-slate-700 uppercase tracking-wide">
-                  Forgetting Curve &amp; Spaced Repetition Revision
+                  Weak Topic Question Solving
                 </h2>
               </div>
               <p className="text-xs text-slate-400">
-                24h &amp; 72h recall queue usage, accuracy on similar revision questions &amp; cross-feature provenance · last 30 days
+                Targeted weak-topic PYQ drills via syllabus embeddings, genuine (&ge;6s) vs rushed (&lt;6s) solves &amp; accuracy · last 30 days
               </p>
             </div>
-            <span className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-full">
+            <span className="text-[11px] font-semibold text-fuchsia-800 bg-fuchsia-50 border border-fuchsia-200 px-2.5 py-1 rounded-full">
               Paid / Trial Feature
             </span>
           </div>
 
           {loading ? (
             <Skeleton rows={2} />
-          ) : (data?.impact_metrics?.revision?.questions_answered ?? 0) === 0 && (data?.impact_metrics?.revision?.started_users ?? 0) === 0 ? (
+          ) : (data?.impact_metrics?.weakTopicSolving?.questions_answered ?? 0) === 0 &&
+            (data?.impact_metrics?.weakTopicSolving?.drills_started ?? 0) === 0 ? (
             <div className="flex flex-col items-center justify-center py-8 text-slate-400 gap-2">
-              <p className="text-sm font-medium">No Smart Revision activity recorded yet</p>
+              <p className="text-sm font-medium">No Weak Topic Solving activity recorded yet</p>
               <p className="text-xs text-center max-w-sm leading-relaxed">
-                Students trigger this from &ldquo;Chapters you are forgetting&rdquo; on Home or `/revision`. Sessions, accuracy, and source feature provenance will populate here live.
+                Students trigger this from &ldquo;Your Weakness&rdquo; on Home or `/insights` → `/insights/practice`. Questions solved, accuracy, and top weak topics drilled will populate here live.
               </p>
             </div>
           ) : (
             <>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
-                <div className="bg-amber-50 rounded-xl p-4 border border-amber-100">
-                  <p className="text-xs font-medium text-slate-500">Revision Qs Answered</p>
-                  <p className="text-2xl font-black text-amber-700 mt-1 tabular-nums">
-                    {(data?.impact_metrics?.revision?.questions_answered ?? 0).toLocaleString()}
+                <div className="bg-fuchsia-50 rounded-xl p-4 border border-fuchsia-100">
+                  <p className="text-xs font-medium text-slate-500">Weak Topic Qs Solved</p>
+                  <p className="text-2xl font-black text-fuchsia-700 mt-1 tabular-nums">
+                    {(data?.impact_metrics?.weakTopicSolving?.questions_answered ?? 0).toLocaleString()}
                   </p>
-                  <p className="text-[11px] text-slate-400 mt-1">
-                    {data?.impact_metrics?.revision?.accuracy_rate ?? 0}% recall accuracy
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    {data?.impact_metrics?.weakTopicSolving?.accuracy_rate ?? 0}% accuracy · avg {data?.impact_metrics?.weakTopicSolving?.avg_time_sec ?? 0}s
                   </p>
                 </div>
 
                 <div className="bg-white rounded-xl p-4 border border-slate-200">
                   <p className="text-xs font-medium text-slate-500">Unique Students</p>
                   <p className="text-2xl font-black text-slate-900 mt-1 tabular-nums">
-                    {(data?.impact_metrics?.revision?.unique_users ?? 0).toLocaleString()}
+                    {(data?.impact_metrics?.weakTopicSolving?.unique_users ?? 0).toLocaleString()}
                   </p>
                   <p className="text-[11px] text-slate-400 mt-1">
-                    {(data?.impact_metrics?.revision?.started_users ?? 0).toLocaleString()} sessions started
+                    {(data?.impact_metrics?.weakTopicSolving?.drills_started ?? 0).toLocaleString()} drills started ({(data?.impact_metrics?.weakTopicSolving?.drill_users ?? 0).toLocaleString()} users)
                   </p>
                 </div>
 
                 <div className="bg-white rounded-xl p-4 border border-slate-200">
-                  <p className="text-xs font-medium text-slate-500">Round Completion</p>
+                  <p className="text-xs font-medium text-slate-500">Genuine vs Rushed</p>
                   <p className="text-2xl font-black text-slate-900 mt-1 tabular-nums">
-                    {data?.impact_metrics?.revision?.completion_rate ?? 0}%
+                    {(data?.impact_metrics?.weakTopicSolving?.genuine_attempts ?? 0).toLocaleString()}
                   </p>
                   <p className="text-[11px] text-slate-400 mt-1">
-                    {(data?.impact_metrics?.revision?.completed_users ?? 0).toLocaleString()} users finished a batch
+                    genuine (&ge;6s) · {(data?.impact_metrics?.weakTopicSolving?.guessed_attempts ?? 0).toLocaleString()} rushed (&lt;6s)
                   </p>
                 </div>
 
                 <div className="bg-emerald-50 rounded-xl p-4 border border-emerald-100">
                   <p className="text-xs font-medium text-slate-500">Multi-Day Repeat Rate</p>
                   <p className="text-2xl font-black text-emerald-700 mt-1 tabular-nums">
-                    {data?.impact_metrics?.revision?.repeat_rate ?? 0}%
+                    {data?.impact_metrics?.weakTopicSolving?.repeat_rate ?? 0}%
                   </p>
                   <p className="text-[11px] text-slate-400 mt-1">
-                    {(data?.impact_metrics?.revision?.repeat_users ?? 0).toLocaleString()} returned 2+ days
+                    {(data?.impact_metrics?.weakTopicSolving?.repeat_users ?? 0).toLocaleString()} returned 2+ days
                   </p>
                 </div>
               </div>
 
-              {(data?.impact_metrics?.revision?.by_source ?? []).length > 0 && (
+              {(data?.impact_metrics?.weakTopicSolving?.top_topics ?? []).length > 0 && (
                 <div>
                   <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-3">
-                    Recall questions fed from source feature
+                    Most drilled weak topics
                   </p>
                   <div className="space-y-2.5">
-                    {(data?.impact_metrics?.revision?.by_source ?? []).map((row) => {
-                      const max = data?.impact_metrics?.revision?.by_source?.[0]?.count ?? 1;
+                    {(data?.impact_metrics?.weakTopicSolving?.top_topics ?? []).map((row) => {
+                      const max = data?.impact_metrics?.weakTopicSolving?.top_topics?.[0]?.count ?? 1;
                       const pct = max > 0 ? Math.round((row.count / max) * 100) : 0;
-                      const meta = FEATURES.find((f) => f.key === row.source);
                       return (
-                        <div key={row.source}>
-                          <div className="flex items-center justify-between mb-1 text-xs">
-                            <span className="font-medium text-slate-700 capitalize">
-                              {meta?.label ?? row.source.replace(/_/g, " ")}
+                        <div key={`${row.chapter}::${row.topic}`}>
+                          <div className="flex items-center justify-between mb-1 text-xs gap-2">
+                            <span className="font-medium text-slate-700 truncate">
+                              {row.chapter} · {row.topic}
                             </span>
-                            <span className="font-bold text-slate-800 tabular-nums">
-                              {row.count.toLocaleString()}
+                            <span className="font-bold text-slate-800 tabular-nums shrink-0">
+                              {row.count.toLocaleString()} Qs{row.accuracy_pct !== null ? ` · ${row.accuracy_pct}% acc` : ""}
                             </span>
                           </div>
                           <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
                             <div
-                              className={`h-full rounded-full transition-all duration-700 ${meta?.bar ?? "bg-amber-500"}`}
+                              className="h-full rounded-full transition-all duration-700 bg-fuchsia-500"
                               style={{ width: `${Math.max(pct, row.count > 0 ? 2 : 0)}%` }}
                             />
                           </div>

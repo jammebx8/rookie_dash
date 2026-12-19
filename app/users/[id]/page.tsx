@@ -55,11 +55,11 @@ interface UserDetailData {
     maxTrialDays: number;
     adminOverrideMode: "trial" | "free" | null;
   };
-  revisionSummary?: {
+  weakTopicSummary?: {
     questionsAnswered: number;
     correctCount: number;
     accuracyRate: number | null;
-    lastRevisedAt: string | null;
+    lastSolvedAt: string | null;
   };
   salePricing?: {
     basePrice: number;
@@ -597,7 +597,7 @@ export default function UserProfilePage({
                     ? "Student has an active Rookie Pass with unrestricted access to every feature."
                     : data.tierInfo?.tier === "trial"
                     ? `Full platform access unlocked for 5 active question-attempt days (${data.tierInfo.activeDaysUsed} used, ${data.tierInfo.activeDaysLeft} remaining).`
-                    : "Free tier active: Question Viewer (unlimited AI solutions), Daily Practice, Adaptive Practice & Compete are open; Similar Qs, Custom/Mock Tests & Smart Revision are locked."}
+                    : "Free tier active: Question Viewer (JEE Main, unlimited AI solutions), Daily Practice, Adaptive Practice & Bookmarks are open; Compete, Weak Topic Solving & Insights, Similar Qs, Custom/Mock Tests & JEE Advanced are locked."}
                 </p>
 
                 <div className="flex items-center gap-3 flex-wrap mt-1.5 text-[11px] text-[#64748b] dark:text-[#94a3b8]">
@@ -611,11 +611,11 @@ export default function UserProfilePage({
                     </>
                   )}
                   <span>·</span>
-                  <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400 font-semibold">
+                  <span className="inline-flex items-center gap-1 text-fuchsia-700 dark:text-fuchsia-400 font-semibold">
                     <BrainCircuit size={12} />
-                    Revision Qs: {data.revisionSummary?.questionsAnswered ?? 0}
-                    {data.revisionSummary?.accuracyRate !== null && data.revisionSummary?.accuracyRate !== undefined
-                      ? ` (${data.revisionSummary.accuracyRate}% acc)`
+                    Weak Topic Qs: {data.weakTopicSummary?.questionsAnswered ?? 0}
+                    {data.weakTopicSummary?.accuracyRate !== null && data.weakTopicSummary?.accuracyRate !== undefined
+                      ? ` (${data.weakTopicSummary.accuracyRate}% acc)`
                       : ""}
                   </span>
                 </div>
@@ -1199,7 +1199,7 @@ export default function UserProfilePage({
               <p className="text-xs text-[#64748b] dark:text-[#94a3b8]">
                 {targetTierChoice === "trial"
                   ? `Give ${profile.name} a fresh 5-active-day trial with full platform access?`
-                  : `Downgrade ${profile.name} to the Free Tier (locks Similar Qs, Custom Tests, Mock Tests & Smart Revision)?`}
+                  : `Downgrade ${profile.name} to the Free Tier (locks Compete, Weak Topic Solving & Insights, Similar Qs, Custom/Mock Tests & JEE Advanced)?`}
               </p>
               <div>
                 <label className="text-xs font-semibold text-[#0f172a] dark:text-[#ffffff] block mb-1">Admin Password</label>

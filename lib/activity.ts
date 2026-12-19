@@ -8,7 +8,7 @@ export type FeatureKey =
   | "question_viewer"
   | "practice"
   | "similar"
-  | "revision";
+  | "insights";
 
 export const FEATURE_META: Record<FeatureKey, { label: string; color: string; badge: string }> = {
   custom_test: {
@@ -46,10 +46,10 @@ export const FEATURE_META: Record<FeatureKey, { label: string; color: string; ba
     color: "bg-teal-500",
     badge: "bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-950/70 dark:text-teal-300 dark:border-teal-800/40",
   },
-  revision: {
-    label: "Revision (Forgetting Curve)",
-    color: "bg-orange-500",
-    badge: "bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-950/70 dark:text-orange-300 dark:border-orange-800/40",
+  insights: {
+    label: "Weak Topic Solving",
+    color: "bg-fuchsia-500",
+    badge: "bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200 dark:bg-fuchsia-950/70 dark:text-fuchsia-300 dark:border-fuchsia-800/40",
   },
 };
 
@@ -61,27 +61,71 @@ export const ALL_FEATURE_KEYS: FeatureKey[] = [
   "compete",
   "practice",
   "similar",
-  "revision",
+  "insights",
 ];
 
-// Events that represent passive page loads / exits / paywall impressions rather than active feature usage.
+// Events that represent passive page loads, impressions, or mere question opens (NOT engagement).
 const PASSIVE_EVENTS = new Set([
   "website_visit",
   "page_view",
   "page_leave",
   "session_started",
   "session_ended",
+  "question_opened",
+  "similar_shown",
+  "recommendation_shown",
+  "daily_practice_started",
+  "insights_page_viewed",
+  "insights_refreshed",
   "rookie_pass_modal_viewed",
   "rookie_pass_modal_dismissed",
   "hard_limit_blocked",
   "checkout_opened",
   "hard_limit_assigned",
   "hard_limit_removed",
+  "rookie_ad_viewed",
+  "pwa_app_opened",
+  "pwa_install_clicked",
+  "pwa_installed",
+  "pwa_push_subscribed",
+  "pwa_push_unsubscribed",
+  "pwa_push_denied",
 ]);
 
-export function isActiveFeatureEvent(eventName?: string | null): boolean {
-  if (!eventName) return false;
-  return !PASSIVE_EVENTS.has(eventName);
+// Explicit allowlist of events demonstrating real student engagement (solving, reading solutions, starting battles/tests/drills).
+export const ENGAGED_ANALYTICS_EVENTS = new Set([
+  "question_answered",
+  "question_attempted",
+  "question_correct",
+  "question_incorrect",
+  "compete_question_answered",
+  "insights_question_answered",
+  "similar_attempted",
+  "recommendation_attempted",
+  "solution_viewed",
+  "solution_read",
+  "equation_hint_used",
+  "test_started",
+  "test_completed",
+  "daily_practice_completed",
+  "compete_matchmaking_started",
+  "compete_match_made",
+  "compete_match_started",
+  "compete_match_completed",
+  "compete_rematch_clicked",
+  "insights_drill_started",
+  "insights_cta_clicked",
+  "insights_filter_used",
+  "rookie_ad_clicked",
+]);
+
+export function isActiveFeatureEvent(eventName?: string | null, durationMs?: number | null): boolean {
+  if (!eventName || PASSIVE_EVENTS.has(eventName)) return false;
+  if (!ENGAGED_ANALYTICS_EVENTS.has(eventName)) return false;
+  if (eventName === "solution_read" && typeof durationMs === "number" && durationMs < 3000) {
+    return false;
+  }
+  return true;
 }
 
 // Fallback metadata for curated Compete questions when older analytics rows lack subject/chapter.
@@ -392,13 +436,14 @@ export async function fetchPlatformActivitySnapshot(
       question_id: string | null;
       chapter_title: string | null;
       subject_name: string | null;
+      image_key: string | null;
       time_spent_seconds: number | null;
       is_correct: boolean | null;
       answered_at: string;
     }>(
       sb,
       "user_activity",
-      "user_id, question_id, chapter_title, subject_name, time_spent_seconds, is_correct, answered_at",
+      "user_id, question_id, chapter_title, subject_name, image_key, time_spent_seconds, is_correct, answered_at",
       "answered_at",
       sinceISO,
       maxRows,
@@ -515,22 +560,12 @@ export async function fetchPlatformActivitySnapshot(
           ? q.eq("student_id", userId)
           : q.not("student_id", "is", null);
         if (includeAnalyticsAllActive) {
-          next = next
-            .neq("event_name", "website_visit")
-            .neq("event_name", "page_view")
-            .neq("event_name", "page_leave")
-            .neq("event_name", "session_started")
-            .neq("event_name", "session_ended")
-            .neq("event_name", "rookie_pass_modal_viewed")
-            .neq("event_name", "rookie_pass_modal_dismissed")
-            .neq("event_name", "hard_limit_blocked")
-            .neq("event_name", "checkout_opened")
-            .neq("event_name", "hard_limit_assigned")
-            .neq("event_name", "hard_limit_removed");
+          next = next.in("event_name", [...ENGAGED_ANALYTICS_EVENTS]);
         } else {
           next = next.in("event_name", [
             "question_answered",
             "compete_question_answered",
+            "insights_question_answered",
           ]);
         }
         return next;
@@ -634,7 +669,8 @@ export async function fetchPlatformActivitySnapshot(
 
   for (const t of testAttempts) {
     if (!t.user_id) continue;
-    const timestamps = [t.created_at, t.started_at, t.submitted_at].filter(
+    // Only started or submitted tests represent real test engagement
+    const timestamps = [t.started_at, t.submitted_at].filter(
       (x): x is string => Boolean(x)
     );
     for (const ts of timestamps) {
@@ -657,7 +693,7 @@ export async function fetchPlatformActivitySnapshot(
 
   for (const ae of analyticsRows) {
     if (!ae.student_id || !ae.ts) continue;
-    if (!isActiveFeatureEvent(ae.event_name)) continue;
+    if (!isActiveFeatureEvent(ae.event_name, ae.duration_ms)) continue;
     activeEvents.push({
       uid: ae.student_id,
       ts: ae.ts,
@@ -665,7 +701,7 @@ export async function fetchPlatformActivitySnapshot(
     });
   }
 
-  // ── Build deduplicated solvedEvents across all 7 features ──────────────────
+  // ── Build deduplicated solvedEvents across all 8 features ──────────────────
   const solvedEvents: SolvedQuestionEvent[] = [];
 
   // 1. Custom Tests & Mock Tests (authoritative deduplicated rows from test_answers)
@@ -735,25 +771,31 @@ export async function fetchPlatformActivitySnapshot(
     }
   }
 
-  // 4. Daily Practice, Question Viewer, Adaptive Practice:
-  // Reconcile analytics_events ('question_answered') with attempts + user_activity
+  // 4. Daily Practice, Question Viewer, Adaptive Practice, Weak Topic Solving (Insights):
+  // Reconcile analytics_events ('question_answered' / 'insights_question_answered') with attempts + user_activity
   const practiceAeBucket = new Map<string, SolvedQuestionEvent[]>();
   const aePracticeEvents: SolvedQuestionEvent[] = [];
 
   for (const ae of analyticsRows) {
-    if (ae.event_name !== "question_answered") continue;
+    const isInsightsAnswer =
+      ae.event_name === "insights_question_answered" ||
+      (ae.event_name === "question_answered" && ae.feature === "insights");
+    if (!isInsightsAnswer && ae.event_name !== "question_answered") continue;
     if (
+      !isInsightsAnswer &&
       ae.feature !== "daily_practice" &&
       ae.feature !== "question_viewer" &&
       ae.feature !== "practice" &&
-      ae.feature !== "recommendation" &&
-      ae.feature !== "revision"
+      ae.feature !== "recommendation"
     ) {
       continue;
     }
 
-    const feature: FeatureKey =
-      ae.feature === "recommendation" ? "practice" : (ae.feature as FeatureKey);
+    const feature: FeatureKey = isInsightsAnswer
+      ? "insights"
+      : ae.feature === "recommendation"
+      ? "practice"
+      : (ae.feature as FeatureKey);
     const meta = ae.metadata ?? {};
     const isCorrect = typeof meta.correct === "boolean" ? meta.correct : null;
     const timeSec =
@@ -785,6 +827,7 @@ export async function fetchPlatformActivitySnapshot(
     {
       chapter_title: string | null;
       subject_name: string | null;
+      image_key: string | null;
       is_correct: boolean | null;
       time_spent_seconds: number | null;
     }
@@ -823,8 +866,14 @@ export async function fetchPlatformActivitySnapshot(
       }
     } else {
       const ua = key ? activityByKey.get(key) : undefined;
+      const fallbackFeature: FeatureKey =
+        ua?.image_key === "insights" || ua?.chapter_title === "Insights Practice"
+          ? "insights"
+          : ua
+          ? "question_viewer"
+          : "practice";
       extraAttempts.push({
-        feature: ua ? "question_viewer" : "practice",
+        feature: fallbackFeature,
         userId: a.student_id,
         questionId: a.question_id,
         chapter: ua?.chapter_title ?? null,
@@ -847,8 +896,12 @@ export async function fetchPlatformActivitySnapshot(
     const alreadyInAe = practiceAeBucket.has(key);
     const alreadyInAttempts = matchedAttemptKeys.has(key);
     if (!alreadyInAe && !alreadyInAttempts) {
+      const rowFeature: FeatureKey =
+        r.image_key === "insights" || r.chapter_title === "Insights Practice"
+          ? "insights"
+          : "question_viewer";
       solvedEvents.push({
-        feature: "question_viewer",
+        feature: rowFeature,
         userId: r.user_id,
         questionId: r.question_id,
         chapter: r.chapter_title,
@@ -996,7 +1049,8 @@ export async function computeTodaySolvedData(
   }
 
   for (const ev of solved) {
-    const bucket = featureStats.get(ev.feature)!;
+    const bucket = featureStats.get(ev.feature);
+    if (!bucket) continue;
     bucket.count++;
     if (ev.userId) bucket.users.add(ev.userId);
     if (ev.isCorrect !== null) {

@@ -5,7 +5,7 @@
  *   ?interval=daily | weekly | monthly (default: daily)
  *   ?segment=all | free | paid         (default: all)
  *
- * Evaluates product usage, cohort retention, and drop-offs across ALL 7 features:
+ * Evaluates product usage, cohort retention, and drop-offs across ALL 8 features:
  *   - Mock Tests (PYQ)
  *   - Custom Tests
  *   - Adaptive Practice
@@ -13,6 +13,7 @@
  *   - Question Viewer
  *   - Compete (1v1)
  *   - Similar Questions
+ *   - Weak Topic Solving (Insights)
  *
  * Evaluates drop-offs with 24-hour rule to eliminate false positives for brand-new signups.
  */

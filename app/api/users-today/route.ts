@@ -60,9 +60,6 @@ export async function GET() {
       return agg;
     };
 
-    for (const ev of snapshot.activeEvents) {
-      ensureUser(ev.uid, ev.ts);
-    }
 
     for (const ev of snapshot.solvedEvents) {
       if (!ev.userId) continue;

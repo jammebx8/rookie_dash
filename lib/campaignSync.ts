@@ -8,8 +8,9 @@ const SOLVED_ANALYTICS_EVENTS = new Set([
   "question_correct",
   "question_incorrect",
   "compete_question_answered",
-  "revision_question_answered",
+  "insights_question_answered",
   "similar_attempted",
+  "recommendation_attempted",
 ]);
 
 export interface CampaignRecord {

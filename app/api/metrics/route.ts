@@ -230,23 +230,23 @@ export async function GET() {
     const multiCheckoutConverted = multiCheckoutEntries.filter(([uid, v]) => v.paid || paidUserIds.has(uid)).length;
     const multiCheckoutAbandoned = multiCheckoutEntries.length - multiCheckoutConverted;
 
-    // ── 7. Freemium Tier Breakdown, Trial Active-Days Left & Retention ─────────
+    // ── 7. Freemium Tier Breakdown, Trial Active-Days Left & Weak Topic Solving ──
     const userAttemptDaysIST = new Map<string, Set<string>>();
     const userTotalSolved = new Map<string, number>();
-    let revisionQuestionsTotal = 0;
-    let revisionCorrectKnown = 0;
-    let revisionCorrectTrue = 0;
-    const revisionUserIds = new Set<string>();
+    let weakTopicQuestionsTotal = 0;
+    let weakTopicCorrectKnown = 0;
+    let weakTopicCorrectTrue = 0;
+    const weakTopicUserIds = new Set<string>();
 
     for (const ev of allSnapshot.solvedEvents) {
       const uid = ev.userId;
       const ts = ev.ts;
-      if (ev.feature === "revision") {
-        revisionQuestionsTotal++;
-        if (uid) revisionUserIds.add(uid);
+      if (ev.feature === "insights") {
+        weakTopicQuestionsTotal++;
+        if (uid) weakTopicUserIds.add(uid);
         if (ev.isCorrect !== null) {
-          revisionCorrectKnown++;
-          if (ev.isCorrect) revisionCorrectTrue++;
+          weakTopicCorrectKnown++;
+          if (ev.isCorrect) weakTopicCorrectTrue++;
         }
       }
       if (!uid || !ts) continue;
@@ -314,10 +314,10 @@ export async function GET() {
         formatTierRow("trial"),
         formatTierRow("free"),
       ],
-      revisionSummary: {
-        questionsAnswered: revisionQuestionsTotal,
-        uniqueUsers: revisionUserIds.size,
-        accuracyRate: revisionCorrectKnown > 0 ? Math.round((revisionCorrectTrue / revisionCorrectKnown) * 100) : 0,
+      weakTopicSummary: {
+        questionsAnswered: weakTopicQuestionsTotal,
+        uniqueUsers: weakTopicUserIds.size,
+        accuracyRate: weakTopicCorrectKnown > 0 ? Math.round((weakTopicCorrectTrue / weakTopicCorrectKnown) * 100) : 0,
       },
     };
 

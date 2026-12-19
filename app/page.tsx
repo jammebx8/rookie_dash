@@ -39,7 +39,6 @@ import {
   Bell,
 } from "lucide-react";
 import { AiBuddyUsageCard } from "@/app/components/AiBuddyUsageCard";
-import { PageDropoffPanel } from "@/app/components/PageDropoffPanel";
 import type { BuddyUsageSummary } from "@/lib/buddyUsage";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -168,7 +167,7 @@ interface MetricsData {
       d0: number;
     };
     engagementByTier: TierEngagementRow[];
-    revisionSummary?: {
+    weakTopicSummary?: {
       questionsAnswered: number;
       uniqueUsers: number;
       accuracyRate: number;
@@ -187,6 +186,34 @@ interface SignupData {
   signupTimeseries: { date: string; label: string; count: number }[];
   studentError?: string;
   error?: string;
+}
+
+interface NonSolverUserJourney {
+  userId: string;
+  name: string;
+  email: string;
+  avatarUrl: string;
+  pagesVisited: string[];
+  exitPage: string;
+  actions: string[];
+  durationSec: number;
+  leaveReason: string;
+  lastSeen: string;
+}
+
+interface NonSolvingPeriodStats {
+  uniqueVisitors: number;
+  nonSolversCount: number;
+  solversCount: number;
+  nonSolverPct: number;
+  identifiedNonSolvers: number;
+  anonymousNonSolvers: number;
+  avgDurationSec: number;
+  topPagesVisited: { page: string; count: number; pct: number }[];
+  topExitPages: { page: string; count: number; pct: number }[];
+  topActions: { action: string; count: number }[];
+  topLeaveReasons: { reason: string; count: number; pct: number }[];
+  users: NonSolverUserJourney[];
 }
 
 interface EngagementData {
@@ -212,10 +239,16 @@ interface EngagementData {
     uniqueVisitorsToday: number;
     uniqueVisitors7d: number;
     uniqueVisitors30d: number;
+    solversTodayCount?: number;
     conversionToActivePct: number;
     visitorsListToday: { userId: string; name: string; email: string; avatarUrl: string }[];
     visitorsList7d:    { userId: string; name: string; email: string; avatarUrl: string }[];
     visitorsList30d:   { userId: string; name: string; email: string; avatarUrl: string }[];
+    nonSolvingVisitors?: {
+      today: NonSolvingPeriodStats;
+      d7: NonSolvingPeriodStats;
+      d30: NonSolvingPeriodStats;
+    };
   };
   error?: string;
 }
@@ -463,11 +496,13 @@ function TrafficPeriodTiles({
   loading,
 }: {
   periods: {
-    label:    string;
-    unique:   number;
-    sessions: number;
-    list:     { userId: string; name: string; email: string; avatarUrl: string }[];
-    key:      "today" | "7d" | "30d";
+    label:       string;
+    unique:      number;
+    sessions:    number;
+    nonSolvers?: number;
+    nonSolverPct?: number;
+    list:        { userId: string; name: string; email: string; avatarUrl: string }[];
+    key:         "today" | "7d" | "30d";
   }[];
   loading: boolean;
 }) {
@@ -508,6 +543,11 @@ function TrafficPeriodTiles({
               <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-0.5">
                 {p.sessions.toLocaleString()} sessions
               </p>
+              {typeof p.nonSolvers === "number" && (
+                <p className="text-[10px] font-semibold text-rose-600 dark:text-rose-400 mt-1">
+                  {p.nonSolvers.toLocaleString()} didn&apos;t solve ({p.nonSolverPct ?? 0}%)
+                </p>
+              )}
               <p className={`text-[10px] font-medium mt-1.5 flex items-center gap-1 ${isOpen ? "text-sky-600 dark:text-sky-400" : "text-slate-400"}`}>
                 {p.list.length > 0
                   ? <>{isOpen ? "▲" : "▼"} {p.list.length} known users</>
@@ -541,19 +581,179 @@ function TrafficPeriodTiles({
             ) : (
               <div className="max-h-56 overflow-y-auto divide-y divide-sky-100 dark:divide-sky-800/20">
                 {p.list.map((u) => (
-                  <div key={u.userId} className="flex items-center gap-3 px-4 py-2">
+                  <Link href={`/users/${u.userId}`} key={u.userId} className="flex items-center gap-3 px-4 py-2 hover:bg-sky-100/50 dark:hover:bg-sky-900/20 transition">
                     <UserAvatar name={u.name} avatarUrl={u.avatarUrl} gradient="emerald" />
                     <div className="min-w-0">
                       <p className="text-xs font-semibold text-slate-800 dark:text-white truncate">{u.name}</p>
                       <p className="text-[10px] text-slate-400 dark:text-slate-500 truncate">{u.email}</p>
                     </div>
-                  </div>
+                  </Link>
                 ))}
               </div>
             )}
           </div>
         );
       })()}
+    </div>
+  );
+}
+
+function NonSolvingVisitorsMonitor({
+  nonSolving,
+  loading,
+}: {
+  nonSolving?: {
+    today: NonSolvingPeriodStats;
+    d7: NonSolvingPeriodStats;
+    d30: NonSolvingPeriodStats;
+  };
+  loading: boolean;
+}) {
+  const [period, setPeriod] = useState<"today" | "d7" | "d30">("d7");
+  const [showUsers, setShowUsers] = useState(false);
+
+  if (loading || !nonSolving) return null;
+  const stats = nonSolving[period];
+
+  return (
+    <div className="mt-4 pt-4 border-t border-[#ecebe8] dark:border-white/10 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="text-xs font-bold text-slate-800 dark:text-white flex items-center gap-1.5">
+            <UserMinus className="size-3.5 text-rose-500" />
+            Visitors Who Didn&apos;t Solve Questions
+          </p>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            {stats.nonSolversCount.toLocaleString()} of {stats.uniqueVisitors.toLocaleString()} visitors ({stats.nonSolverPct}%) · avg {stats.avgDurationSec}s before leaving · {stats.identifiedNonSolvers} signed-in / {stats.anonymousNonSolvers} anon
+          </p>
+        </div>
+
+        <div className="inline-flex rounded-lg border border-[#ecebe8] dark:border-white/10 p-0.5 bg-[#f4f4f2] dark:bg-white/5 text-[11px] font-semibold">
+          {([
+            { k: "today", label: "Today" },
+            { k: "d7", label: "7d" },
+            { k: "d30", label: "30d" },
+          ] as const).map((tab) => (
+            <button
+              key={tab.k}
+              onClick={() => setPeriod(tab.k)}
+              className={`px-2.5 py-0.5 rounded-md transition ${
+                period === tab.k
+                  ? "bg-white dark:bg-[#181b20] text-slate-900 dark:text-white shadow-sm"
+                  : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {stats.nonSolversCount === 0 ? (
+        <p className="text-xs text-slate-500 dark:text-slate-400 py-2">
+          No non-solving visitors recorded in this window.
+        </p>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {/* Why they left */}
+            <div className="rounded-xl bg-rose-50/50 dark:bg-rose-950/20 border border-rose-200/70 dark:border-rose-800/30 p-3">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-rose-700 dark:text-rose-300 mb-2">
+                Why They Left
+              </p>
+              <div className="space-y-1.5">
+                {stats.topLeaveReasons.slice(0, 4).map((r) => (
+                  <div key={r.reason} className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-slate-700 dark:text-slate-200 truncate">{r.reason}</span>
+                    <span className="font-bold text-rose-700 dark:text-rose-300 tabular-nums shrink-0">
+                      {r.count} ({r.pct}%)
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Pages visited & exit pages */}
+            <div className="rounded-xl bg-slate-50/80 dark:bg-white/[0.04] border border-slate-200/70 dark:border-white/10 p-3">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-2">
+                Pages Visited &amp; Exited On
+              </p>
+              <div className="space-y-1.5">
+                {stats.topPagesVisited.slice(0, 4).map((pg) => {
+                  const exitCount = stats.topExitPages.find((e) => e.page === pg.page)?.count ?? 0;
+                  return (
+                    <div key={pg.page} className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-slate-700 dark:text-slate-200 truncate">{pg.page}</span>
+                      <span className="text-slate-600 dark:text-slate-300 font-semibold tabular-nums shrink-0">
+                        {pg.count} visits{exitCount > 0 ? ` · ${exitCount} exit` : ""}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* What they actually did */}
+          {stats.topActions.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-1">Actions:</span>
+              {stats.topActions.slice(0, 5).map((a) => (
+                <span
+                  key={a.action}
+                  className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 dark:bg-white/10 text-slate-700 dark:text-slate-200 font-medium"
+                >
+                  {a.action}: <strong>{a.count}</strong>
+                </span>
+              ))}
+            </div>
+          )}
+
+          {/* Expandable identified non-solvers user journey list */}
+          {stats.users.length > 0 && (
+            <div>
+              <button
+                onClick={() => setShowUsers(!showUsers)}
+                className="w-full flex items-center justify-between text-xs font-bold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white py-1 transition"
+              >
+                <span>
+                  {showUsers ? "Hide" : "Inspect"} {stats.users.length} signed-in non-solving visitors &amp; page journeys
+                </span>
+                {showUsers ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+              </button>
+
+              {showUsers && (
+                <div className="mt-2 max-h-60 overflow-y-auto divide-y divide-[#ecebe8] dark:divide-white/10 rounded-xl border border-[#ecebe8] dark:border-white/10 bg-[#fafaf9] dark:bg-black/20">
+                  {stats.users.slice(0, 25).map((u) => (
+                    <div key={`${u.userId}-${u.lastSeen}`} className="px-3 py-2.5 text-xs space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <UserAvatar name={u.name} avatarUrl={u.avatarUrl} gradient="amber" />
+                          <div className="min-w-0">
+                            <Link href={`/users/${u.userId}`} className="font-bold text-slate-900 dark:text-white hover:text-sky-600 truncate block">
+                              {u.name}
+                            </Link>
+                            <p className="text-[10px] text-slate-400 truncate">{u.email || u.userId}</p>
+                          </div>
+                        </div>
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 shrink-0">
+                          {u.leaveReason}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                        Path: {u.pagesVisited.join(" → ")} · Exit: <strong>{u.exitPage}</strong> · {u.durationSec}s
+                      </p>
+                      <p className="text-[10px] text-slate-400 truncate">
+                        Actions: {u.actions.join(", ")}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }
@@ -1020,33 +1220,42 @@ export default function DashboardPage() {
 
             {/* Three period tiles — unique visitors are the headline number */}
             {(() => {
+              const nonSolving = engagement?.websiteTraffic?.nonSolvingVisitors;
               const periods: {
                 label: string;
                 unique: number;
                 sessions: number;
+                nonSolvers?: number;
+                nonSolverPct?: number;
                 list: { userId: string; name: string; email: string; avatarUrl: string }[];
                 key: "today" | "7d" | "30d";
               }[] = [
                 {
-                  label:    "Today",
-                  unique:   engagement?.websiteTraffic?.uniqueVisitorsToday ?? 0,
-                  sessions: engagement?.websiteTraffic?.visitsToday ?? 0,
-                  list:     engagement?.websiteTraffic?.visitorsListToday ?? [],
-                  key:      "today",
+                  label:        "Today",
+                  unique:       engagement?.websiteTraffic?.uniqueVisitorsToday ?? 0,
+                  sessions:     engagement?.websiteTraffic?.visitsToday ?? 0,
+                  nonSolvers:   nonSolving?.today?.nonSolversCount,
+                  nonSolverPct: nonSolving?.today?.nonSolverPct,
+                  list:         engagement?.websiteTraffic?.visitorsListToday ?? [],
+                  key:          "today",
                 },
                 {
-                  label:    "Last 7 days",
-                  unique:   engagement?.websiteTraffic?.uniqueVisitors7d ?? 0,
-                  sessions: engagement?.websiteTraffic?.visits7d ?? 0,
-                  list:     engagement?.websiteTraffic?.visitorsList7d ?? [],
-                  key:      "7d",
+                  label:        "Last 7 days",
+                  unique:       engagement?.websiteTraffic?.uniqueVisitors7d ?? 0,
+                  sessions:     engagement?.websiteTraffic?.visits7d ?? 0,
+                  nonSolvers:   nonSolving?.d7?.nonSolversCount,
+                  nonSolverPct: nonSolving?.d7?.nonSolverPct,
+                  list:         engagement?.websiteTraffic?.visitorsList7d ?? [],
+                  key:          "7d",
                 },
                 {
-                  label:    "Last 30 days",
-                  unique:   engagement?.websiteTraffic?.uniqueVisitors30d ?? 0,
-                  sessions: engagement?.websiteTraffic?.visits30d ?? 0,
-                  list:     engagement?.websiteTraffic?.visitorsList30d ?? [],
-                  key:      "30d",
+                  label:        "Last 30 days",
+                  unique:       engagement?.websiteTraffic?.uniqueVisitors30d ?? 0,
+                  sessions:     engagement?.websiteTraffic?.visits30d ?? 0,
+                  nonSolvers:   nonSolving?.d30?.nonSolversCount,
+                  nonSolverPct: nonSolving?.d30?.nonSolverPct,
+                  list:         engagement?.websiteTraffic?.visitorsList30d ?? [],
+                  key:          "30d",
                 },
               ];
 
@@ -1058,10 +1267,15 @@ export default function DashboardPage() {
             <p className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5 mt-3">
               <span className="inline-block size-1.5 rounded-full bg-emerald-500" />
               <span>
-                Active Solvers today: <strong>{engagement?.dau ?? 0}</strong> —{" "}
+                Active Solvers today: <strong>{engagement?.websiteTraffic?.solversTodayCount ?? engagement?.dau ?? 0}</strong> (Engaged DAU: {engagement?.dau ?? 0}) —{" "}
                 {engagement?.websiteTraffic?.conversionToActivePct ?? 0}% of unique visitors solved at least one question.
               </span>
             </p>
+
+            <NonSolvingVisitorsMonitor
+              nonSolving={engagement?.websiteTraffic?.nonSolvingVisitors}
+              loading={loading}
+            />
           </div>
         </div>
 
@@ -1095,7 +1309,7 @@ export default function DashboardPage() {
               <SectionHeader
                 title="Questions Solved Today — By Feature"
                 icon={BarChart2}
-                sub="Breakdown across Mock Tests, Custom Tests, Adaptive & Daily Practice, Question Viewer, Compete & Similar"
+                sub="Breakdown across Mock Tests, Custom Tests, Adaptive & Daily Practice, Question Viewer, Compete, Similar & Weak Topic Solving"
               />
               <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-sky-950/70 dark:text-sky-300 dark:border-sky-800/40 shrink-0 tabular-nums">
                 {metrics?.totalQuestionsToday ?? 0} total
@@ -1138,6 +1352,7 @@ export default function DashboardPage() {
                     question_viewer: "bg-indigo-500",
                     practice: "bg-sky-500",
                     similar: "bg-teal-500",
+                    insights: "bg-fuchsia-500",
                   };
                   const maxCount = Math.max(...(metrics?.featureBreakdown ?? []).map((f) => f.count), 1);
 
@@ -1313,7 +1528,7 @@ export default function DashboardPage() {
                 <SectionHeader
                   title="Never Returned After 1st Product Use"
                   icon={UserMinus}
-                  sub="Active on day 1 only (across all 7 features) — never returned on any subsequent day"
+                  sub="Active on day 1 only (across all 8 features) — never returned on any subsequent day"
                 />
                 <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/70 dark:text-rose-300 dark:border-rose-800/40 shrink-0">
                   {retention?.neverReturnedAfterUsing?.neverReturnedPct ?? 0}% Drop-off
@@ -1398,7 +1613,7 @@ export default function DashboardPage() {
                 <SectionHeader
                   title="Never Returned After Sign Up"
                   icon={UserX}
-                  sub="Signed up (>24h ago) with 0 activity or bounced on day 1 across all 7 features"
+                  sub="Signed up (>24h ago) with 0 activity or bounced on day 1 across all 8 features"
                 />
                 <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/70 dark:text-rose-300 dark:border-rose-800/40 shrink-0">
                   {retention?.neverReturnedAfterSignup?.neverReturnedPct ?? 0}% Drop-off
@@ -1486,9 +1701,6 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        {/* ── Row 5b: Page-wise Exit, Bounce & Never-Returned Analytics ── */}
-        <PageDropoffPanel />
-
         {/* ── Row 3: Cohort Retention with Interval & Segment Switches (Item 4) ── */}
         <div className="bg-white dark:bg-[#1b1e22] rounded-[16px] border border-[#ecebe8] dark:border-white/10 shadow-[0_1px_3px_rgba(0,0,0,0.04)] overflow-hidden">
           <div className="px-5 pt-5 pb-4 border-b border-[#ecebe8] dark:border-white/10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
@@ -1496,7 +1708,7 @@ export default function DashboardPage() {
               <SectionHeader
                 title={`Cohort Retention — ${retentionInterval === "weekly" ? "Weekly (W1–W8)" : retentionInterval === "monthly" ? "Monthly (M1–M6)" : "Daily (D1–D7)"}`}
                 icon={Repeat2}
-                sub={`% of ${retentionSegment === "paid" ? "PAID" : retentionSegment === "free" ? "FREE" : "ALL"} users (all 7 features) who returned in subsequent periods`}
+                sub={`% of ${retentionSegment === "paid" ? "PAID" : retentionSegment === "free" ? "FREE" : "ALL"} users (all 8 features) who returned in subsequent periods`}
               />
             </div>
 
@@ -1616,7 +1828,7 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        {/* ── Row 5: Freemium Tiers, 5-Active-Day Trial & Revision Monitor ── */}
+        {/* ── Row 5: Freemium Tiers, 5-Active-Day Trial & Weak Topic Monitor ── */}
         <div className="bg-white dark:bg-[#1b1e22] rounded-[16px] border border-[#ecebe8] dark:border-white/10 shadow-[0_1px_3px_rgba(0,0,0,0.04)] overflow-hidden">
           <div className="px-5 pt-5 pb-4 border-b border-[#ecebe8] dark:border-white/10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div>
@@ -1665,16 +1877,16 @@ export default function DashboardPage() {
                 <p className="text-2xl font-black text-[#0f172a] dark:text-white mt-1 tabular-nums">
                   {loading ? "—" : (metrics?.tierSummary?.freeUsers ?? 0).toLocaleString()}
                 </p>
-                <p className="text-[11px] text-[#736d68] dark:text-[#94a3b8] mt-0.5">Post-trial · Viewer/Daily/Compete open</p>
+                <p className="text-[11px] text-[#736d68] dark:text-[#94a3b8] mt-0.5">Post-trial · Viewer/Daily/Practice open</p>
               </div>
 
-              <div className="rounded-xl p-4 bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-800/40">
-                <p className="text-xs font-medium text-amber-800 dark:text-amber-300">Smart Revision Usage</p>
-                <p className="text-2xl font-black text-amber-700 dark:text-amber-300 mt-1 tabular-nums">
-                  {loading ? "—" : (metrics?.tierSummary?.revisionSummary?.questionsAnswered ?? 0).toLocaleString()}
+              <div className="rounded-xl p-4 bg-fuchsia-50/70 dark:bg-fuchsia-950/20 border border-fuchsia-200/70 dark:border-fuchsia-800/40">
+                <p className="text-xs font-medium text-fuchsia-800 dark:text-fuchsia-300">Weak Topic Solving (Insights)</p>
+                <p className="text-2xl font-black text-fuchsia-700 dark:text-fuchsia-300 mt-1 tabular-nums">
+                  {loading ? "—" : (metrics?.tierSummary?.weakTopicSummary?.questionsAnswered ?? 0).toLocaleString()}
                 </p>
-                <p className="text-[11px] text-amber-700/80 dark:text-amber-400 mt-0.5">
-                  {metrics?.tierSummary?.revisionSummary?.uniqueUsers ?? 0} students · {metrics?.tierSummary?.revisionSummary?.accuracyRate ?? 0}% accuracy
+                <p className="text-[11px] text-fuchsia-700/80 dark:text-fuchsia-400 mt-0.5">
+                  {metrics?.tierSummary?.weakTopicSummary?.uniqueUsers ?? 0} students · {metrics?.tierSummary?.weakTopicSummary?.accuracyRate ?? 0}% accuracy
                 </p>
               </div>
             </div>
@@ -1849,7 +2061,7 @@ export default function DashboardPage() {
           {/* Recently Active Students */}
           <div className="bg-white dark:bg-[#1b1e22] rounded-[16px] border border-[#ecebe8] dark:border-white/10 shadow-[0_1px_3px_rgba(0,0,0,0.04)] overflow-hidden">
             <div className="px-5 pt-5 pb-3 border-b border-[#ecebe8] dark:border-white/10">
-              <SectionHeader title="Recently Active Students" icon={Zap} sub="Real-time activity across all 7 features · click student to view profile" />
+              <SectionHeader title="Recently Active Students" icon={Zap} sub="Real-time activity across all 8 features · click student to view profile" />
             </div>
             {loading ? (
               <div className="p-5 space-y-3">
