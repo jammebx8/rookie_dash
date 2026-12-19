@@ -630,15 +630,7 @@ export async function fetchPlatformActivitySnapshot(
     }
   }
 
-  for (const r of recentSessions) {
-    if (r.user_id && r.updated_at) {
-      activeEvents.push({
-        uid: r.user_id,
-        ts: r.updated_at,
-        day: r.updated_at.slice(0, 10),
-      });
-    }
-  }
+ 
 
   for (const t of testAttempts) {
     if (!t.user_id) continue;
